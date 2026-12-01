@@ -11,6 +11,7 @@ class Payment extends Model
         'order_id',
         'vendor_id',
         'amount',
+        'payment_method',
         'reference',
         'payment_status'
     ];

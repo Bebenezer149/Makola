@@ -48,6 +48,7 @@ class PaymentService
                 'order_id' => $order->id,
                 'vendor_id' => $order->vendor_id,
                 'amount' => $amount,
+                'payment_method' => $order->payment_method,
                 "reference" => $reference,
                 "payment_status" => "PENDING"
             ]);
@@ -175,7 +176,7 @@ class PaymentService
         try {
             MoolreService::sendMessage(
                 $order->vendor->phone_number,
-                "Payment received for order #" . $order->id . ". Kindly review it here " . env('FRONTEND_URL') . "/login"
+                "An Order has been placed with payment made by " . $order->customer_name . ". Kindly review it here " . env('FRONTEND_URL') . "/login"
             );
         } catch (ConnectionException $exception) {
             Log::warning('Paid order seller notification failed.', [

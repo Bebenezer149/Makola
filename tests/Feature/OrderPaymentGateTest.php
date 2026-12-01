@@ -4,8 +4,10 @@ namespace Tests\Feature;
 
 use App\Models\Order;
 use App\Models\Payment;
+use App\Models\Product;
 use App\Models\User;
 use Illuminate\Foundation\Testing\RefreshDatabase;
+use Illuminate\Support\Facades\Cache;
 use Illuminate\Support\Facades\Hash;
 use Illuminate\Support\Facades\Http;
 use Tests\TestCase;
@@ -100,14 +102,76 @@ class OrderPaymentGateTest extends TestCase
         ]);
     }
 
-    private function createVendor(): User
+    public function test_cash_token_verifies_payment_and_delivers_only_the_vendor_order(): void
+    {
+        $vendor = $this->createVendor();
+        $otherVendor = $this->createVendor('other-order-vendor@example.com', '233200000003');
+        $product = Product::create([
+            'vendor_id' => $vendor->id,
+            'product_name' => 'Cash Order Product',
+            'description' => 'Product used for cash order tests',
+            'category' => 'Others',
+            'price' => 45,
+            'quantity' => 2,
+            'img' => 'placeholder',
+            'status' => 'AVAILABLE',
+        ]);
+
+        $checkout = $this->postJson('/api/create-order', [
+            'customer_name' => 'Cash Buyer',
+            'phone_number' => '233200000002',
+            'delivery_to' => 'Accra',
+            'additional_notes' => 'Cash order test',
+            'payment_method' => 'CASH',
+            'items' => [
+                ['product_id' => $product->id, 'quantity' => 1],
+            ],
+        ])->assertOk()
+            ->assertJsonPath('message', 'Cash token stored');
+
+        $orderId = $checkout->json('payment.order_id');
+        $token = $checkout->json('token');
+
+        $this->actingAs($otherVendor, 'sanctum')
+            ->postJson('/api/verify-transaction', [
+                'order_id' => $orderId,
+                'token' => $token,
+            ])
+            ->assertNotFound();
+
+        $this->actingAs($vendor, 'sanctum')
+            ->postJson('/api/verify-transaction', [
+                'order_id' => $orderId,
+                'token' => $token,
+            ])
+            ->assertOk()
+            ->assertJsonPath('message', 'Cash payment verified and order marked as delivered.');
+
+        $this->assertDatabaseHas('orders', [
+            'id' => $orderId,
+            'status' => 'DELIVERED',
+            'is_token_expired' => 1,
+        ]);
+        $this->assertDatabaseHas('payments', [
+            'order_id' => $orderId,
+            'payment_method' => 'CASH',
+            'payment_status' => 'PAID',
+        ]);
+        $this->assertDatabaseHas('ledgers', [
+            'vendor_id' => $vendor->id,
+            'available_balance' => '45.00',
+        ]);
+        $this->assertNull(Cache::get('confirmation_token_'.$orderId));
+    }
+
+    private function createVendor(string $email = 'order-vendor@example.com', string $phone = '233200000001'): User
     {
         return User::create([
             'first_name' => 'Order',
             'last_name' => 'Vendor',
             'business_name' => 'Order Vendor',
-            'phone_number' => '233200000001',
-            'email' => 'order-vendor@example.com',
+            'phone_number' => $phone,
+            'email' => $email,
             'password' => Hash::make('password'),
         ]);
     }
@@ -132,6 +196,7 @@ class OrderPaymentGateTest extends TestCase
             'order_id' => $order->id,
             'vendor_id' => $vendor->id,
             'amount' => 45,
+            'payment_method' => 'MOMO',
             'reference' => 'BS-'.$order->id.'-PAYMENT',
             'payment_status' => 'PENDING',
         ]);

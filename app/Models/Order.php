@@ -10,6 +10,7 @@ class Order extends Model
     //
     protected $fillable=[
         'vendor_id',
+        'buyer_id',
         'customer_name',
         'phone_number',
         'delivery_to',
@@ -17,6 +18,7 @@ class Order extends Model
         'status',
         'subtotal_amount',
         'commission_amount',
+        'is_token_expired',
         'total_amount',
         'payment_method',
         'order_confirmation_token'
@@ -37,6 +39,11 @@ class Order extends Model
     public function vendor()
     {
         return $this->belongsTo(User::class, 'vendor_id');
+    }
+
+    public function buyer()
+    {
+        return $this->belongsTo(User::class, 'buyer_id');
     }
 
     public function Items()

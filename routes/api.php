@@ -28,6 +28,13 @@ use Illuminate\Support\Facades\Route;
 
 Route::post('/register', [AuthController::class, 'registerVendor'])->middleware('throttle:registration');
 Route::post('/login', [AuthController::class, 'loginVendor'])->middleware('throttle:login');
+Route::post('/buyer/register', [AuthController::class, 'registerBuyer'])->middleware('throttle:registration');
+Route::post('/buyer/login', [AuthController::class, 'loginBuyer'])->middleware('throttle:buyer-login');
+
+Route::middleware(['auth:sanctum', 'role:BUYER'])->prefix('buyer')->group(function () {
+    Route::post('/orders', [OrderController::class, 'createBuyerOrder'])->middleware('throttle:orders');
+    Route::get('/orders', [OrderController::class, 'fetchBuyerOrders']);
+});
 
 
 
@@ -39,7 +46,7 @@ Route::middleware('auth:sanctum')->group(function () {
 // ------------------------------------Product Routes------------------------------------------
 
 Route::get('/show-products', [ProductController::class, 'showStore']);
-Route::middleware('auth:sanctum')->group(function () {
+Route::middleware(['auth:sanctum', 'role:SELLER'])->group(function () {
     Route::post('/create-product', [ProductController::class, 'createProduct']);
     Route::get('/products', [ProductController::class, 'fetchProducts']);
     Route::get('/get-one-product', [ProductController::class, 'fetchOneProduct']);
@@ -53,7 +60,7 @@ Route::middleware('auth:sanctum')->group(function () {
 Route::post('/create-order', [OrderController::class, 'createOrder'])->middleware('throttle:orders');
 Route::post('/delivered',[OrderController::class, 'getTokenAndUpdateStatus'])->middleware('throttle:orders');
 
-Route::middleware('auth:sanctum')->group(function () {
+Route::middleware(['auth:sanctum', 'role:SELLER'])->group(function () {
     Route::get('/orders', [OrderController::class, 'fetchOrders']);
     Route::get('/get-one-order', [OrderController::class, 'fetchOneOrder']);
     Route::put('/update-order', [OrderController::class, 'updateOrder']);
@@ -62,7 +69,7 @@ Route::middleware('auth:sanctum')->group(function () {
 });
 
 // --------------------------------Dashboard Routes--------------------------------------------
-Route::middleware('auth:sanctum')->group(function () {
+Route::middleware(['auth:sanctum', 'role:SELLER'])->group(function () {
     Route::get('/dashboard', [DashboardController::class, 'Dashboard']);
 });
 
@@ -94,7 +101,7 @@ Route::get('/moolre/latest', [PaymentController::class, 'checkStatus']);
 
 // ----------------- Payout API----------------------------
 
-Route::middleware('auth:sanctum')->group(function () {
+Route::middleware(['auth:sanctum', 'role:SELLER'])->group(function () {
     Route::post("/verify-name", [PayoutController::class, 'verifyName']);
     Route::post("/transfer", [PayoutController::class, 'initiateTransfer']);
     Route::get('/payouts/{payout}/status', [PayoutController::class, 'checkTransferStatus']);
@@ -108,3 +115,6 @@ Route::middleware('auth:sanctum')->group(function () {
 
 
 Route::post('/paystack/create-account',[PaystackController::class,'createAccount']);
+
+// Cash payment route
+Route::post('/verify-transaction', [OrderController::class, 'verifyTransactionToken'])->middleware(['auth:sanctum', 'role:SELLER']);
