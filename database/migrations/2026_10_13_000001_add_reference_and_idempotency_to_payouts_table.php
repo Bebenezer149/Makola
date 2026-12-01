@@ -8,18 +8,54 @@ return new class extends Migration
 {
     public function up(): void
     {
-        Schema::table('payouts', function (Blueprint $table) {
-            $table->string('reference')->nullable()->unique();
-            $table->string('idempotency_key', 100)->nullable();
-            $table->unique(['vendor_id', 'idempotency_key'], 'payouts_vendor_idempotency_unique');
-        });
+        if (! Schema::hasColumn('payouts', 'reference')) {
+            Schema::table('payouts', function (Blueprint $table) {
+                $table->string('reference')->nullable();
+            });
+        }
+
+        if (! Schema::hasColumn('payouts', 'idempotency_key')) {
+            Schema::table('payouts', function (Blueprint $table) {
+                $table->string('idempotency_key', 100)->nullable();
+            });
+        }
+
+        if (! Schema::hasIndex('payouts', ['reference'], 'unique')) {
+            Schema::table('payouts', function (Blueprint $table) {
+                $table->unique('reference');
+            });
+        }
+
+        if (! Schema::hasIndex('payouts', ['vendor_id', 'idempotency_key'], 'unique')) {
+            Schema::table('payouts', function (Blueprint $table) {
+                $table->unique(['vendor_id', 'idempotency_key'], 'payouts_vendor_idempotency_unique');
+            });
+        }
     }
 
     public function down(): void
     {
-        Schema::table('payouts', function (Blueprint $table) {
-            $table->dropUnique('payouts_vendor_idempotency_unique');
-            $table->dropColumn(['reference', 'idempotency_key']);
-        });
+        if (Schema::hasIndex('payouts', 'payouts_vendor_idempotency_unique', 'unique')) {
+            Schema::table('payouts', function (Blueprint $table) {
+                $table->dropUnique('payouts_vendor_idempotency_unique');
+            });
+        }
+
+        if (Schema::hasIndex('payouts', 'payouts_reference_unique', 'unique')) {
+            Schema::table('payouts', function (Blueprint $table) {
+                $table->dropUnique(['reference']);
+            });
+        }
+
+        $columns = array_values(array_filter(
+            ['reference', 'idempotency_key'],
+            static fn (string $column): bool => Schema::hasColumn('payouts', $column)
+        ));
+
+        if ($columns !== []) {
+            Schema::table('payouts', function (Blueprint $table) use ($columns) {
+                $table->dropColumn($columns);
+            });
+        }
     }
 };

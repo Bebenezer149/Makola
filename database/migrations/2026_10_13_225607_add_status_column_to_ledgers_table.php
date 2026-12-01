@@ -11,10 +11,11 @@ return new class extends Migration
      */
     public function up(): void
     {
-        Schema::table('ledgers', function (Blueprint $table) {
-            //
-            $table->enum('status',['live','Inactive'])->default('Inactive')->after('payout_amount');
-        });
+        if (! Schema::hasColumn('ledgers', 'status')) {
+            Schema::table('ledgers', function (Blueprint $table) {
+                $table->enum('status', ['live', 'Inactive'])->default('Inactive')->after('payout_amount');
+            });
+        }
     }
 
     /**
@@ -22,11 +23,10 @@ return new class extends Migration
      */
     public function down(): void
     {
-        Schema::table('ledgers', function (Blueprint $table) {
-            //
-            $table->dropColumn([
-                'status'
-            ]);
-        });
+        if (Schema::hasColumn('ledgers', 'status')) {
+            Schema::table('ledgers', function (Blueprint $table) {
+                $table->dropColumn('status');
+            });
+        }
     }
 };

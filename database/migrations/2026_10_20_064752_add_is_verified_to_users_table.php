@@ -11,10 +11,11 @@ return new class extends Migration
      */
     public function up(): void
     {
-        Schema::table('users', function (Blueprint $table) {
-            //
-            $table->boolean('is_verified')->default(false)->after('phone_number');
-        });
+        if (! Schema::hasColumn('users', 'is_verified')) {
+            Schema::table('users', function (Blueprint $table) {
+                $table->boolean('is_verified')->default(false)->after('phone_number');
+            });
+        }
     }
 
     /**
@@ -22,11 +23,10 @@ return new class extends Migration
      */
     public function down(): void
     {
-        Schema::table('users', function (Blueprint $table) {
-            //
-            $table->dropColumn([
-                'is_verified'
-            ]);
-        });
+        if (Schema::hasColumn('users', 'is_verified')) {
+            Schema::table('users', function (Blueprint $table) {
+                $table->dropColumn('is_verified');
+            });
+        }
     }
 };

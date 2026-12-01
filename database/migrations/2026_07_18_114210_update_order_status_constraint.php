@@ -14,6 +14,10 @@ return new class extends Migration
             return;
         }
 
+        if (DB::connection()->getDriverName() === 'pgsql') {
+            DB::statement('ALTER TABLE orders DROP CONSTRAINT IF EXISTS orders_status_check');
+        }
+
         DB::statement("
         ALTER TABLE orders
         ADD CONSTRAINT orders_status_check

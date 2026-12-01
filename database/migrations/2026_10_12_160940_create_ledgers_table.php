@@ -11,15 +11,22 @@ return new class extends Migration
      */
     public function up(): void
     {
-        Schema::create('ledgers', function (Blueprint $table) {
-            $table->id();
-            $table->integer('vendor_id');
-            $table->decimal('available_balance',10,2);
-            $table->decimal('payout_amount',10,2);
+        if (! Schema::hasTable('ledgers')) {
+            Schema::create('ledgers', function (Blueprint $table) {
+                $table->id();
+                $table->integer('vendor_id');
+                $table->decimal('available_balance', 10, 2);
+                $table->decimal('payout_amount', 10, 2);
 
-            $table->timestamps();
-            $table->unique('vendor_id');
-        });
+                $table->timestamps();
+            });
+        }
+
+        if (! Schema::hasIndex('ledgers', ['vendor_id'], 'unique')) {
+            Schema::table('ledgers', function (Blueprint $table) {
+                $table->unique('vendor_id');
+            });
+        }
     }
 
     /**
