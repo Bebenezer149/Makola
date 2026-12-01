@@ -304,6 +304,54 @@ class OrderPaymentGateTest extends TestCase
             ->assertNotFound();
     }
 
+    public function test_seller_can_regenerate_and_resend_a_paid_confirmed_momo_delivery_link(): void
+    {
+        Http::fake(['*' => Http::response(['status' => 1], 200)]);
+
+        $vendor = $this->createVendor();
+        $order = $this->createOrder($vendor);
+        $oldToken = $order->order_confirmation_token;
+        $order->update(['status' => 'CONFIRMED']);
+        $order->payments()->update(['payment_status' => 'PAID']);
+
+        $response = $this->actingAs($vendor, 'sanctum')
+            ->postJson('/api/orders/'.$order->id.'/confirmation-link')
+            ->assertOk()
+            ->assertJsonPath('sms_sent', true);
+
+        $newUrl = $response->json('confirmation_url');
+        $this->assertNotSame($oldToken, $order->fresh()->order_confirmation_token);
+        $this->assertSame(
+            rtrim((string) config('app.frontend_url'), '/').'/confirm-order/'.$order->fresh()->order_confirmation_token,
+            $newUrl,
+        );
+        $this->getJson('/api/order-confirmation?token='.$oldToken)->assertNotFound();
+        $this->getJson('/api/order-confirmation?token='.$order->fresh()->order_confirmation_token)->assertOk();
+        Http::assertSent(fn ($request) => str_contains($request->url(), '/open/sms/send')
+            && str_contains($request->data()['messages'][0]['message'], $newUrl));
+
+        $otherVendor = $this->createVendor('other-order-vendor@example.com', '233200000010');
+        $this->actingAs($otherVendor, 'sanctum')
+            ->postJson('/api/orders/'.$order->id.'/confirmation-link')
+            ->assertNotFound();
+    }
+
+    public function test_seller_cannot_regenerate_a_delivery_link_for_an_unconfirmed_or_unpaid_order(): void
+    {
+        $vendor = $this->createVendor();
+        $order = $this->createOrder($vendor);
+
+        $this->actingAs($vendor, 'sanctum')
+            ->postJson('/api/orders/'.$order->id.'/confirmation-link')
+            ->assertUnprocessable()
+            ->assertJsonValidationErrors('order');
+
+        $order->update(['status' => 'CONFIRMED']);
+        $this->postJson('/api/orders/'.$order->id.'/confirmation-link')
+            ->assertUnprocessable()
+            ->assertJsonValidationErrors('order');
+    }
+
     private function createVendor(string $email = 'order-vendor@example.com', string $phone = '233200000001'): User
     {
         return User::create([

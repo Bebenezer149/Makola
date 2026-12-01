@@ -12,11 +12,14 @@ use App\Models\User;
 use App\Services\CodDebtService;
 use App\Services\MoolreService;
 use App\Services\OrderPlacement;
+use Illuminate\Http\Client\ConnectionException;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\Cache;
 use Illuminate\Support\Facades\Crypt;
 use Illuminate\Support\Facades\DB;
+use Illuminate\Support\Facades\Log;
 use Illuminate\Validation\ValidationException;
+use Illuminate\Support\Str;
 
 class OrderController extends Controller
 {
@@ -219,6 +222,60 @@ class OrderController extends Controller
             'order_details' => $foundOrder
         ]);
     }
+
+    public function regenerateConfirmationLink(Request $request, Order $order)
+    {
+        $order = DB::transaction(function () use ($request, $order) {
+            $lockedOrder = Order::whereKey($order->id)
+                ->where('vendor_id', $request->user()->id)
+                ->lockForUpdate()
+                ->firstOrFail();
+
+            if ($lockedOrder->payment_method !== 'MOMO'
+                || $lockedOrder->status !== 'CONFIRMED'
+                || $lockedOrder->is_token_expired
+                || ! $lockedOrder->payments()->where('payment_status', 'PAID')->exists()) {
+                throw ValidationException::withMessages([
+                    'order' => 'A delivery confirmation link is only available for confirmed, paid Mobile Money orders.',
+                ]);
+            }
+
+            $lockedOrder->update(['order_confirmation_token' => Str::random(32)]);
+
+            return $lockedOrder->fresh();
+        }, 3);
+
+        $confirmationUrl = rtrim((string) config('app.frontend_url'), '/')
+            .'/confirm-order/'.$order->order_confirmation_token;
+
+        try {
+            $sms = MoolreService::sendMessage(
+                $order->phone_number,
+                'Your delivery confirmation link for order #'.$order->id.' is '.$confirmationUrl
+                    .'. Open it after your order arrives to confirm delivery or report a problem.',
+            );
+            $smsSent = $sms instanceof \Illuminate\Http\Client\Response && $sms->successful();
+        } catch (ConnectionException $exception) {
+            Log::warning('Regenerated order confirmation link SMS could not be sent.', [
+                'order_id' => $order->id,
+                'exception' => $exception->getMessage(),
+            ]);
+            $smsSent = false;
+        }
+
+        if (! $smsSent) {
+            Log::warning('Regenerated order confirmation link SMS failed.', ['order_id' => $order->id]);
+        }
+
+        return response()->json([
+            'message' => $smsSent
+                ? 'A new delivery confirmation link was sent to the buyer.'
+                : 'The link was regenerated, but the SMS could not be sent. Copy and share the link with the buyer.',
+            'confirmation_url' => $confirmationUrl,
+            'sms_sent' => $smsSent,
+        ]);
+    }
+
     public function updateOrder(Request $request)
     {
         $id = $request->input('id');

@@ -65,6 +65,7 @@ Route::middleware(['auth:sanctum', 'role:SELLER'])->group(function () {
     Route::put('/update-order', [OrderController::class, 'updateOrder']);
     Route::delete('delete-order', [OrderController::class, 'deleteOrder']);
     Route::put('/update-status', [OrderController::class, 'updateStatus']);
+    Route::post('/orders/{order}/confirmation-link', [OrderController::class, 'regenerateConfirmationLink'])->middleware('throttle:orders');
     Route::post('/orders/{order}/cod-handoff', [OrderController::class, 'verifyCodHandoff'])->middleware('throttle:orders');
     Route::post('/cod-debt/payment', [PaymentController::class, 'payCodDebt'])->middleware('throttle:orders');
 });
