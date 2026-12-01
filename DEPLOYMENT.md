@@ -1,0 +1,120 @@
+# Deployment checklist
+
+What to set and check when deploying **Makola** (backend, Render) and **Blue-space-frontend** (Vercel).
+Deploy the backend first: the frontend depends on new API fields and endpoints.
+
+---
+
+## 1. Before you deploy
+
+- [ ] **Commit `vendor/` removal.** `vendor/` is no longer tracked (it was already in `.gitignore`). The Docker image runs `composer install --no-dev`, so nothing else is needed — the commit will show ~7,500 deleted files under `vendor/`, which is expected.
+- [ ] **Run the tests locally**: `composer install && php artisan test` (all should pass).
+- [ ] **Build the frontend locally**: `npm run build` in `Blue-space-frontend`.
+- [ ] **Check no secrets are committed** — `.env.example` must contain empty values only.
+
+---
+
+## 2. Backend (Render)
+
+### Environment variables
+
+These must exist in Render → Environment. Names with hyphens are intentional (they match the live setup).
+
+| Variable | Required | Notes |
+|---|---|---|
+| `APP_KEY`, `APP_ENV=production`, `APP_DEBUG=false` | Yes | Already set by `render.yaml`. |
+| `APP_URL` | Yes | **Fix:** `render.yaml` still says `https://makola-2.onrender.com`; the live service is `https://makola-pzk5.onrender.com`. |
+| `FRONTEND_URL` | Yes | `https://www.bluespace.live` — used in SMS links, password-reset links and payment redirects. |
+| `CORS_ALLOWED_ORIGINS` | Yes | `https://bluespace.live,https://www.bluespace.live` (add a Vercel preview domain if you test previews against production). |
+| `DB_URL` / `DB_CONNECTION=pgsql` | Yes | From the Render database. |
+| `X-API-PUBKEY` | Yes | Moolre public key (payment links, name validation, status checks). |
+| `PRIVATE` | Yes | Moolre private key (transfers, status checks). **Status checks now send this** — without it, payment confirmation fails. |
+| `ACCOUNTNUMBER` | Yes | Moolre account number. |
+| `MOOLRE_EMAIL` | Yes | Email on the Moolre account. |
+| `MOOLRE_API_VASKEY` | Yes | Moolre SMS key (OTP, order SMS). |
+| `MOOLRE_CALLBACK_URL` | Optional | Defaults to `https://makola-pzk5.onrender.com/api/moolre/callback`. Set it if the backend host changes. |
+| `MOOLRE_BASE_URL` | Optional | Defaults to `https://api.moolre.com`. |
+| `MOOLRE_API_USER` | Optional | Defaults to `bluespace0fficial`. |
+| `MOOLRE_SENDER_ID` | Optional | SMS sender name, defaults to `BlueSpace`. |
+| `RESEND_API_KEY`, `MAIL_FROM_ADDRESS`, `MAIL_MAILER=resend` | Yes | Password-reset emails. |
+| `SESSION_DRIVER`, `CACHE_STORE`, `QUEUE_CONNECTION` = `database` | Yes | Already in `render.yaml`. |
+
+> The old unused names `MOOLRE_URL`, `X-API-USER` and `SENDER_ID` are no longer read. Leave or delete them — they have no effect.
+
+### Database migrations
+
+Migrations run automatically on every container start (`.docker/entrypoint.sh`). This release adds:
+
+- `2026_11_30_000001_create_store_events_table` — storefront analytics (Insights page).
+
+No existing data is changed.
+
+### Scheduler (new)
+
+The image now runs `php artisan schedule:work` under supervisord (`.docker/supervisor.conf`). It runs:
+
+- `payouts:reconcile` every 5 minutes — settles PENDING payouts with Moolre (released or refunded) and logs any pending for over a day.
+
+Nothing to configure, but note: **Render's free plan sleeps idle services, and the scheduler doesn't run while asleep.** Pending payouts are settled when it wakes. Consider a paid instance (or an external cron hitting the service) if timely reconciliation matters.
+
+### Do NOT run in production
+
+- `php artisan db:seed --class=LocalDemoSeeder` — demo data for local testing only (it refuses to run when `APP_ENV=production`).
+
+---
+
+## 3. Frontend (Vercel)
+
+### Environment variables
+
+| Variable | Required | Notes |
+|---|---|---|
+| `VITE_API_URL` | Yes | `https://makola-pzk5.onrender.com` (the `/api` suffix is added automatically). |
+| `VITE_CLOUDINARY_CLOUD_NAME` | Yes | Product images, store photo and **store banner** uploads. |
+| `VITE_CLOUDINARY_UPLOAD_PRESET` | Yes | Must be an **unsigned** upload preset. |
+| `VITE_POSTHOG_KEY` / `VITE_POSTHOG_HOST` | Optional | Product analytics; disabled when unset. |
+
+Vite bakes these in at build time — **redeploy after changing them**.
+
+### Clean-ups (optional)
+
+- `api/[...path].js` and `api/proxy.js` proxy to the dead `makola-2.onrender.com` host and are unused (the app calls the API directly). Safe to delete.
+
+---
+
+## 4. After deploying — smoke test
+
+Backend:
+
+- [ ] `https://makola-pzk5.onrender.com/up` returns 200.
+- [ ] Render logs show `Running database migrations...` with no errors, and supervisord starting `php-fpm`, `nginx` and `scheduler`.
+
+Payments (**most important** — confirmation now depends on the Moolre status API):
+
+- [ ] Place a small real order on a test store and pay with MoMo.
+- [ ] The order appears in the seller's **Orders** page as paid (the Moolre callback re-checks the status with Moolre before marking it paid).
+- [ ] If it stays unpaid: check `PRIVATE` / `X-API-PUBKEY` are set, and that Moolre's callback URL points at `makola-pzk5`.
+
+Payouts:
+
+- [ ] Withdraw a small amount. It should end as **RELEASED**, or show "being processed" and settle within ~5 minutes via the scheduler.
+- [ ] A pending payout must **not** be refunded while Moolre still reports it as pending (txstatus 0).
+
+Seller features:
+
+- [ ] Upload a **store banner** from Profile and check it shows on the storefront.
+- [ ] Visit a storefront from another browser, then check the seller's **Insights** page records the visit.
+- [ ] Products and Orders pages: filters, list/grid toggle and pagination work.
+
+Shoppers:
+
+- [ ] Storefront → add to cart → button shows **Added to cart** → change quantity in the cart → checkout form validates the phone number → redirects to MoMo payment.
+- [ ] Marketplace product cards link to the right store.
+
+---
+
+## 5. Follow-ups worth scheduling
+
+- [ ] **Privacy policy:** mention that anonymous visit statistics (store views, product views, traffic source) are shared with the store owner.
+- [ ] **Fix `render.yaml`** `APP_URL` (see above) so a fresh Render deploy points at the right host.
+- [ ] Failed payments leave the order PENDING with its stock still reserved — consider releasing stock when a payment fails.

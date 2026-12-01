@@ -145,10 +145,6 @@ public function fetchUser(Request $request){
 
 }
 
-public function getAll(Request $request){
-   $users= User::all($request->all());
-   return response()->json($users);
-}
 
 
 }
