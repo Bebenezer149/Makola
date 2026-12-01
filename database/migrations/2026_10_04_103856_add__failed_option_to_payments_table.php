@@ -12,11 +12,7 @@ return new class extends Migration
      */
     public function up(): void
     {
-        Schema::table('payments', function (Blueprint $table) {
-            $table->enum('payment_status', ['PENDING', 'PAID', 'FAILED', 'REFUNDED', 'DISPUTED'])
-                ->default('PENDING')
-                ->change();
-        });
+        $this->replacePaymentStatusConstraint(['PENDING', 'PAID', 'FAILED', 'REFUNDED', 'DISPUTED']);
     }
 
     /**
@@ -28,8 +24,33 @@ return new class extends Migration
             ->where('payment_status', 'FAILED')
             ->update(['payment_status' => 'PENDING']);
 
-        Schema::table('payments', function (Blueprint $table) {
-            $table->enum('payment_status', ['PENDING', 'PAID', 'REFUNDED', 'DISPUTED'])
+        $this->replacePaymentStatusConstraint(['PENDING', 'PAID', 'REFUNDED', 'DISPUTED']);
+    }
+
+    /**
+     * PostgreSQL enums are represented as varchar columns with check constraints.
+     * Replacing the constraint avoids Laravel emitting invalid ALTER COLUMN SQL.
+     */
+    private function replacePaymentStatusConstraint(array $statuses): void
+    {
+        if (DB::getDriverName() === 'pgsql') {
+            DB::statement('ALTER TABLE payments DROP CONSTRAINT IF EXISTS payments_payment_status_check');
+
+            $allowedStatuses = implode(', ', array_map(
+                static fn (string $status): string => "'" . str_replace("'", "''", $status) . "'",
+                $statuses
+            ));
+
+            DB::statement(
+                'ALTER TABLE payments ADD CONSTRAINT payments_payment_status_check '
+                . 'CHECK (payment_status IN (' . $allowedStatuses . '))'
+            );
+
+            return;
+        }
+
+        Schema::table('payments', function (Blueprint $table) use ($statuses) {
+            $table->enum('payment_status', $statuses)
                 ->default('PENDING')
                 ->change();
         });
