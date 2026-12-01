@@ -21,6 +21,8 @@ class MarketplaceController extends Controller
         // Public storefront details only: never expose sellers' email, phone or account fields.
         $sellers=User::select(['id', 'business_name', 'link', 'profile_picture', 'banner'])
             ->withCount(['products as available_products' => fn ($query) => $query->where('status', 'AVAILABLE')])
+            ->withCount(['reviews as rating_count' => fn ($query) => $query->where('is_hidden', false)])
+            ->withAvg(['reviews as rating_average' => fn ($query) => $query->where('is_hidden', false)], 'rating')
             ->paginate(10);
 
         return response()->json($sellers);

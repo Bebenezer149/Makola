@@ -74,6 +74,11 @@ class User extends Authenticatable
     public function ledger(){
         return $this->hasOne(Ledger::class,'vendor_id');
     }
+    public function reviews()
+    {
+        return $this->hasMany(StoreReview::class, 'vendor_id');
+    }
+
     public function payouts(){
         return $this->hasMany(Payout::class, 'vendor_id');
     }

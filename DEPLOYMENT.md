@@ -36,7 +36,8 @@ These must exist in Render → Environment. Names with hyphens are intentional (
 | `MOOLRE_BASE_URL` | Optional | Defaults to `https://api.moolre.com`. |
 | `MOOLRE_API_USER` | Optional | Defaults to `bluespace0fficial`. |
 | `MOOLRE_SENDER_ID` | Optional | SMS sender name, defaults to `BlueSpace`. |
-| `RESEND_API_KEY`, `MAIL_FROM_ADDRESS`, `MAIL_MAILER=resend` | Yes | Password-reset emails. |
+| `RESEND_API_KEY`, `MAIL_FROM_ADDRESS`, `MAIL_MAILER=resend` | Yes | Password-reset and support emails. |
+| `SUPPORT_EMAIL` | Yes | Inbox for storefront **Contact support** and **Report abuse** messages. If unset, messages are still saved in `store_reports` but nobody is emailed (a warning is logged). |
 | `SESSION_DRIVER`, `CACHE_STORE`, `QUEUE_CONNECTION` = `database` | Yes | Already in `render.yaml`. |
 
 > The old unused names `MOOLRE_URL`, `X-API-USER` and `SENDER_ID` are no longer read. Leave or delete them — they have no effect.
@@ -46,8 +47,18 @@ These must exist in Render → Environment. Names with hyphens are intentional (
 Migrations run automatically on every container start (`.docker/entrypoint.sh`). This release adds:
 
 - `2026_11_30_000001_create_store_events_table` — storefront analytics (Insights page).
+- `2026_12_01_000001_create_store_reports_table` — support requests and abuse reports from storefronts.
+- `2026_12_01_000002_create_shared_carts_table` — "Buy for me" shared carts.
+- `2026_12_01_000003_create_store_reviews_table` — verified buyer ratings of sellers.
 
 No existing data is changed.
+
+If you need to apply them by hand instead (e.g. before the deploy, or on a database Laravel can't reach), use the SQL scripts in `database/sql/`:
+
+- `postgres_up.sql` / `postgres_down.sql`: production (Render Postgres). The up script runs in one transaction and refuses to run if the migrations are already applied.
+- `mysql_up.sql` / `mysql_down.sql`: local MySQL/MariaDB.
+
+Both up scripts also record the migrations in Laravel's `migrations` table, so the automatic `migrate` on the next deploy skips them. The down scripts **delete all data** in these four tables.
 
 ### Scheduler (new)
 
@@ -110,6 +121,9 @@ Shoppers:
 
 - [ ] Storefront → add to cart → button shows **Added to cart** → change quantity in the cart → checkout form validates the phone number → redirects to MoMo payment.
 - [ ] Marketplace product cards link to the right store.
+- [ ] **Buy for me:** in the cart, choose *Buy for me*, create a link, open it in another browser and pay. The order should arrive with the requester's delivery details and a note saying who paid.
+- [ ] **Ratings:** open a delivered order's confirmation link (`/confirm-order/{token}`), rate the seller, and check the stars appear in the store header, the Reviews section and the seller's Insights page.
+- [ ] Storefront footer → **Report this store** sends a report, shows a reference (e.g. `BS-R-00001`), and the email arrives at `SUPPORT_EMAIL`.
 
 ---
 
@@ -117,4 +131,6 @@ Shoppers:
 
 - [ ] **Privacy policy:** mention that anonymous visit statistics (store views, product views, traffic source) are shared with the store owner.
 - [ ] **Fix `render.yaml`** `APP_URL` (see above) so a fresh Render deploy points at the right host.
+- [ ] Reviews can be hidden by setting `store_reviews.is_hidden = 1` (e.g. abusive content); there is no admin screen for this yet.
+- [ ] Reports are only emailed and stored — there is no admin screen yet. Decide who triages them and how (`store_reports.status` is `open` by default).
 - [ ] Failed payments leave the order PENDING with its stock still reserved — consider releasing stock when a payment fails.

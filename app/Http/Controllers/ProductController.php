@@ -170,6 +170,7 @@ class ProductController extends Controller
             'email' => $vendor->email,
             'profile_picture' => $vendor->profile_picture,
             'banner' => $vendor->banner,
+            'rating' => \App\Models\StoreReview::summaryFor($vendor->id),
         ]);
     }
 

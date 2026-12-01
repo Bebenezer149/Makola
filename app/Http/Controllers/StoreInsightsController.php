@@ -6,6 +6,7 @@ use App\Models\Order;
 use App\Models\OrderItem;
 use App\Models\Product;
 use App\Models\StoreEvent;
+use App\Models\StoreReview;
 use Carbon\CarbonImmutable;
 use Illuminate\Http\Request;
 use Illuminate\Support\Collection;
@@ -59,6 +60,12 @@ class StoreInsightsController extends Controller
             'products' => $products,
             'sources' => $sources,
             'busiest_day' => $busiestDay,
+            'rating' => StoreReview::summaryFor($vendorId),
+            'recent_reviews' => StoreReview::visible()
+                ->where('vendor_id', $vendorId)
+                ->latest()
+                ->limit(5)
+                ->get(['id', 'rating', 'comment', 'reviewer_name', 'created_at']),
             'insights' => $this->insights($totals, $previous, $products, $sources, $busiestDay),
         ]);
     }
