@@ -81,6 +81,19 @@ class Order extends Model
         return $query->whereHas('payments', fn (Builder $payments) => $payments->where('payment_status', 'PAID'));
     }
 
+    public function scopeSellerVisible(Builder $query): Builder
+    {
+        return $query->where(function (Builder $orders) {
+            $orders->whereHas('payments', fn (Builder $payments) => $payments->where('payment_status', 'PAID'))
+                ->orWhere(function (Builder $codOrders) {
+                    $codOrders->where('payment_method', 'CASH')
+                        ->whereHas('payments', fn (Builder $payments) => $payments
+                            ->where('payment_purpose', 'COD_ORDER')
+                            ->where('payment_status', 'PENDING'));
+                });
+        });
+    }
+
     // public function payouts(){
     //     return $this->hasMany(Payout::class,'order_id');
     // }

@@ -133,6 +133,46 @@ class PaymentService
         ]);
     }
 
+    public function notifyCodOrder(Order $order): void
+    {
+        $order->refresh();
+        $code = Crypt::decryptString($order->handoff_code_encrypted);
+        $buyerMessage = 'Your Pay on Delivery code for order #'.$order->id.' is '.$code
+            .'. Pay GH₵ '.number_format((float) $order->cod_amount_due_at_handoff, 2)
+            .' directly to the seller at handoff, then share this code. It expires in 24 hours.';
+
+        try {
+            $sms = MoolreService::sendMessage($order->phone_number, $buyerMessage);
+            if (! ($sms instanceof Response) || ! $sms->successful()) {
+                Log::warning('COD handoff code SMS could not be sent.', ['order_id' => $order->id]);
+            } else {
+                $order->update(['handoff_code_sms_sent_at' => now()]);
+            }
+        } catch (ConnectionException $exception) {
+            Log::warning('COD handoff code SMS could not be sent.', [
+                'order_id' => $order->id,
+                'exception' => $exception->getMessage(),
+            ]);
+        }
+
+        try {
+            $sms = MoolreService::sendMessage(
+                $order->vendor->phone_number,
+                'New Pay on Delivery order #'.$order->id.' from '.$order->customer_name
+                    .'. Collect GH₵ '.number_format((float) $order->cod_amount_due_at_handoff, 2)
+                    .' at handoff and verify the buyer code in your dashboard.',
+            );
+            if (! ($sms instanceof Response) || ! $sms->successful()) {
+                Log::warning('COD order seller notification failed.', ['order_id' => $order->id]);
+            }
+        } catch (ConnectionException $exception) {
+            Log::warning('COD order seller notification failed.', [
+                'order_id' => $order->id,
+                'exception' => $exception->getMessage(),
+            ]);
+        }
+    }
+
     private function requestCollection(float $amount, string $reference, string $redirect): Response
     {
         return Http::withHeaders([

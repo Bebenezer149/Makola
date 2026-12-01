@@ -10,7 +10,8 @@ use Illuminate\Support\Facades\DB;
 
 class CodDebtService
 {
-    public const DEBT_CAP = 15.00;
+    public const DEBT_CAP = 100.00;
+    public const COD_PAUSE_THRESHOLD = 50.00;
 
     public function completedOnlineOrders(User $seller): int
     {
@@ -30,12 +31,13 @@ class CodDebtService
 
     public function refreshEnabledState(User $seller): void
     {
-        $underDebtCap = (float) $seller->cod_debt_balance > -self::DEBT_CAP
-            && (float) $seller->cod_debt_balance - (float) $seller->cod_reserved_commission > -self::DEBT_CAP;
+        $exposure = abs(min(0, (float) $seller->cod_debt_balance))
+            + (float) $seller->cod_reserved_commission;
 
         $seller->update([
             'cod_enabled' => $this->isEligible($seller)
-                && $underDebtCap,
+                && $exposure < self::COD_PAUSE_THRESHOLD
+                && $exposure < self::DEBT_CAP,
         ]);
     }
 

@@ -172,9 +172,9 @@ class ProductController extends Controller
             'banner' => $vendor->banner,
             'rating' => \App\Models\StoreReview::summaryFor($vendor->id),
             'cod_available' => $codEligible
-                && (float) $vendor->cod_debt_balance > -\App\Services\CodDebtService::DEBT_CAP
-                && (float) $vendor->cod_debt_balance - (float) $vendor->cod_reserved_commission
-                    > -\App\Services\CodDebtService::DEBT_CAP,
+                && abs(min(0, (float) $vendor->cod_debt_balance))
+                    + (float) $vendor->cod_reserved_commission
+                    < \App\Services\CodDebtService::COD_PAUSE_THRESHOLD,
         ]);
     }
 }

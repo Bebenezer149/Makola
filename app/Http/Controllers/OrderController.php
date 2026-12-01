@@ -105,16 +105,21 @@ class OrderController extends Controller
             return response()->json(['message' => 'The Pay on Delivery code is not available.'], 410);
         }
 
+        $codOrderPayment = $order->payments()
+            ->where('payment_purpose', 'COD_ORDER')
+            ->where('payment_status', 'PENDING')
+            ->latest()
+            ->first();
         $feePayment = $order->payments()
             ->where('payment_purpose', 'COD_SERVICE_FEE')
             ->latest()
             ->first();
 
-        if ($feePayment?->payment_status === 'PENDING') {
+        if (! $codOrderPayment && $feePayment?->payment_status === 'PENDING') {
             return response()->json(['message' => 'Confirming your MoMo service-fee payment.'], 202);
         }
 
-        if ($feePayment?->payment_status !== 'PAID'
+        if ((! $codOrderPayment && $feePayment?->payment_status !== 'PAID')
             || ! $order->handoff_code_encrypted
             || ! $order->handoff_code_expires_at
             || $order->handoff_code_expires_at->isPast()) {
@@ -144,10 +149,16 @@ class OrderController extends Controller
                 || ! $lockedOrder->handoff_code_hash
                 || ! $lockedOrder->handoff_code_expires_at
                 || $lockedOrder->handoff_code_expires_at->isPast()
-                || ! $lockedOrder->payments()
+                || (
+                    ! $lockedOrder->payments()
                     ->where('payment_purpose', 'COD_SERVICE_FEE')
                     ->where('payment_status', 'PAID')
-                    ->exists()) {
+                    ->exists()
+                    && ! $lockedOrder->payments()
+                        ->where('payment_purpose', 'COD_ORDER')
+                        ->where('payment_status', 'PENDING')
+                        ->exists()
+                )) {
                 throw ValidationException::withMessages([
                     'order' => 'This Pay on Delivery order is not eligible for handoff confirmation.',
                 ]);
@@ -157,6 +168,10 @@ class OrderController extends Controller
                 throw ValidationException::withMessages(['code' => 'The handoff code is incorrect.']);
             }
 
+            $lockedOrder->payments()
+                ->where('payment_purpose', 'COD_ORDER')
+                ->where('payment_status', 'PENDING')
+                ->update(['payment_status' => 'PAID']);
             $codDebt->recordCodCompletion($lockedOrder);
             $lockedOrder->update([
                 'status' => 'DELIVERED',
@@ -177,7 +192,7 @@ class OrderController extends Controller
 
     public function fetchOrders()
     {
-        $foundOrder = Order::paid()
+        $foundOrder = Order::sellerVisible()
             ->where('vendor_id', auth()->id())
             ->with('Items.product:id,product_name,img')
             ->orderBy('created_at', 'desc')
@@ -193,7 +208,7 @@ class OrderController extends Controller
     {
         $id = $request->input('id');
 
-        $foundOrder = Order::paid()
+        $foundOrder = Order::sellerVisible()
             ->where('vendor_id', auth()->id())
             ->where('id', $id)
             ->with('Items.product')
@@ -247,7 +262,13 @@ class OrderController extends Controller
                 ->lockForUpdate()
                 ->findOrFail($validated['id']);
 
-            if (! $foundOrder->payments()->where('payment_status', 'PAID')->exists()) {
+            $hasPaidPayment = $foundOrder->payments()->where('payment_status', 'PAID')->exists();
+            $hasPendingCodOrder = $foundOrder->payment_method === 'CASH'
+                && $foundOrder->payments()
+                    ->where('payment_purpose', 'COD_ORDER')
+                    ->where('payment_status', 'PENDING')
+                    ->exists();
+            if (! $hasPaidPayment && ! $hasPendingCodOrder) {
                 throw ValidationException::withMessages([
                     'payment' => 'The order cannot be processed until payment is confirmed.',
                 ]);

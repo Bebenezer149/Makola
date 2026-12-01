@@ -4,6 +4,7 @@ namespace App\Services;
 
 use App\Models\Order;
 use App\Models\OrderItem;
+use App\Models\Payment;
 use App\Models\Product;
 use App\Models\User;
 use Illuminate\Http\JsonResponse;
@@ -29,18 +30,19 @@ class OrderPlacement
         $order = $this->create($details, $items, $buyer);
 
         $isCod = $order->payment_method === 'CASH';
-        $paymentResponse = $isCod
-            ? $this->payments->createPayment(
-                $order,
-                (float) $order->commission_amount,
-                'COD_SERVICE_FEE',
-                rtrim((string) config('app.frontend_url'), '/').'/success?order='.$order->id.'&mode=COD',
-            )
-            : $this->payments->createPayment($order);
+        if ($isCod) {
+            $this->payments->notifyCodOrder($order);
+
+            return [response()->json([
+                'message' => 'Pay on Delivery order created. Pay the displayed total to the seller when your order arrives.',
+                'order' => $order,
+            ], 201), $order];
+        }
+
+        $paymentResponse = $this->payments->createPayment($order);
 
         if ($paymentResponse->getStatusCode() >= 400) {
             $this->releaseReservation($order->id);
-
             return [response()->json([
                 'message' => 'Could not start payment for this order.',
                 'payment_data' => $paymentResponse->getData(true),
@@ -109,12 +111,12 @@ class OrderPlacement
                 $commissionOwed = round($subtotal * 0.03, 2);
                 $exposure = round(
                     abs(min(0, (float) $seller->cod_debt_balance))
-                    + (float) $seller->cod_reserved_commission
-                    + $commissionOwed,
+                    + (float) $seller->cod_reserved_commission,
                     2,
                 );
+                $projectedExposure = round($exposure + $commissionOwed, 2);
 
-                if ($exposure > CodDebtService::DEBT_CAP) {
+                if ($projectedExposure > CodDebtService::DEBT_CAP) {
                     throw ValidationException::withMessages([
                         'payment_method' => 'This seller has reached the Pay on Delivery commission limit.',
                     ]);
@@ -144,15 +146,27 @@ class OrderPlacement
                 'commission_amount' => $commission,
                 'total_amount' => round($subtotal + $commission, 2),
                 'cod_commission_owed' => $commissionOwed,
-                'cod_amount_due_at_handoff' => $isCod ? $subtotal : 0,
+                'cod_amount_due_at_handoff' => $isCod ? round($subtotal + $commission, 2) : 0,
                 'cod_commission_reserved' => $isCod,
                 'handoff_code_hash' => $handoffCode ? hash('sha256', $handoffCode) : null,
                 'handoff_code_encrypted' => $handoffCode ? Crypt::encryptString($handoffCode) : null,
+                'handoff_code_expires_at' => $handoffCode ? now()->addDay() : null,
                 'order_confirmation_token' => Str::random(32),
             ]);
 
             if ($isCod) {
                 $seller->increment('cod_reserved_commission', $commissionOwed);
+                $seller->refresh();
+                $codDebt->refreshEnabledState($seller);
+                Payment::create([
+                    'order_id' => $order->id,
+                    'vendor_id' => $order->vendor_id,
+                    'amount' => $order->cod_amount_due_at_handoff,
+                    'payment_method' => 'CASH',
+                    'payment_purpose' => 'COD_ORDER',
+                    'reference' => 'BS-COD-'.$order->id.'-'.strtoupper(Str::random(6)),
+                    'payment_status' => 'PENDING',
+                ]);
             }
 
             foreach ($requestedQuantities as $productId => $quantity) {

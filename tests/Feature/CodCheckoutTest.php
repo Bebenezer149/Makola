@@ -17,7 +17,7 @@ class CodCheckoutTest extends TestCase
 {
     use RefreshDatabase;
 
-    public function test_cod_checkout_pays_service_fee_and_seller_confirms_delivery_with_handoff_code(): void
+    public function test_cod_checkout_collects_the_full_total_at_handoff_without_online_payment(): void
     {
         Http::fake([
             '*/embed/link' => Http::response(['data' => ['authorization_url' => 'https://moolre.example/pay']], 200),
@@ -39,32 +39,41 @@ class CodCheckoutTest extends TestCase
         $order = Order::findOrFail($checkout->json('order.id'));
         $this->assertSame('0.90', $order->commission_amount);
         $this->assertSame('1.35', $order->cod_commission_owed);
+        $this->assertSame('45.90', $order->cod_amount_due_at_handoff);
         $this->assertDatabaseHas('payments', [
             'order_id' => $order->id,
-            'payment_purpose' => 'COD_SERVICE_FEE',
-            'amount' => '0.90',
+            'payment_method' => 'CASH',
+            'payment_purpose' => 'COD_ORDER',
+            'amount' => '45.90',
             'payment_status' => 'PENDING',
         ]);
+        Http::assertNotSent(fn ($request) => str_contains($request->url(), '/embed/link'));
         $this->assertDatabaseHas('users', [
             'id' => $seller->id,
             'cod_reserved_commission' => '1.35',
         ]);
 
         $payment = $order->payments()->firstOrFail();
-        $this->postJson('/api/moolre/callback', [
-            'data' => ['externalref' => $payment->reference],
-        ])->assertOk();
-
         $codeResponse = $this->actingAs($buyer, 'sanctum')
             ->getJson('/api/buyer/orders/'.$order->id.'/handoff-code')
             ->assertOk();
+        $this->assertSame('45.90', $codeResponse->json('amount_due_at_handoff'));
         $code = $codeResponse->json('code');
         $this->assertMatchesRegularExpression('/^\d{6}$/', $code);
         $this->assertSame(
             now()->addDay()->toDateTimeString(),
             $order->fresh()->handoff_code_expires_at->toDateTimeString(),
         );
-        $this->assertDatabaseHas('payments', ['id' => $payment->id, 'payment_status' => 'PAID']);
+
+        $this->actingAs($seller, 'sanctum')
+            ->getJson('/api/orders')
+            ->assertOk()
+            ->assertJsonCount(1, 'order')
+            ->assertJsonPath('order.0.status', 'PENDING');
+        $this->getJson('/api/dashboard')
+            ->assertOk()
+            ->assertJsonPath('total_orders', 1)
+            ->assertJsonPath('pending_orders', 1);
 
         $this->actingAs($seller, 'sanctum')->putJson('/api/update-status', [
             'id' => $order->id,
@@ -74,6 +83,7 @@ class CodCheckoutTest extends TestCase
         $this->postJson('/api/orders/'.$order->id.'/cod-handoff', ['code' => $code])
             ->assertOk()
             ->assertJsonPath('order.status', 'DELIVERED');
+        $this->assertDatabaseHas('payments', ['id' => $payment->id, 'payment_status' => 'PAID']);
 
         $this->assertDatabaseHas('users', [
             'id' => $seller->id,
@@ -129,12 +139,12 @@ class CodCheckoutTest extends TestCase
             ->assertUnauthorized();
     }
 
-    public function test_cod_checkout_rejects_small_subtotals_and_debt_exposure_over_the_cap(): void
+    public function test_cod_checkout_rejects_small_subtotals_and_pauses_at_fifty_cedis_exposure(): void
     {
         Http::fake([
             '*/embed/link' => Http::response(['data' => ['authorization_url' => 'https://moolre.example/pay']], 200),
         ]);
-        $seller = $this->createSeller(['id_verified' => true, 'cod_debt_balance' => -14.00]);
+        $seller = $this->createSeller(['id_verified' => true, 'cod_debt_balance' => -49.00]);
         $buyer = $this->createBuyer();
         $product = $this->createProduct($seller);
 
@@ -142,37 +152,66 @@ class CodCheckoutTest extends TestCase
             'delivery_to' => 'Accra',
             'payment_method' => 'CASH',
             'items' => [['product_id' => $product->id, 'quantity' => 1]],
-        ])->assertUnprocessable()
-            ->assertJsonValidationErrors('payment_method');
-
-        $seller->update(['cod_debt_balance' => -13.65]);
-        $product->update(['price' => 45]);
-        $this->actingAs($buyer, 'sanctum')->postJson('/api/buyer/orders', [
-            'delivery_to' => 'Accra',
-            'payment_method' => 'CASH',
-            'items' => [['product_id' => $product->id, 'quantity' => 1]],
         ])->assertCreated();
 
-        $this->assertDatabaseHas('users', [
-            'id' => $seller->id,
-            'cod_reserved_commission' => '1.35',
-        ]);
         $this->getJson('/api/show-products?link=cod-seller')
             ->assertOk()
             ->assertJsonPath('cod_available', false);
-
-        $seller->update(['cod_debt_balance' => 0]);
-        $product->update(['price' => 19]);
-
         $this->actingAs($buyer, 'sanctum')->postJson('/api/buyer/orders', [
             'delivery_to' => 'Accra',
             'payment_method' => 'CASH',
             'items' => [['product_id' => $product->id, 'quantity' => 1]],
+        ])->assertUnprocessable()
+            ->assertJsonValidationErrors('payment_method');
+
+        $underThresholdSeller = $this->createSeller([
+            'id_verified' => true,
+            'cod_debt_balance' => -47.65,
+            'phone_number' => '233200000104',
+            'email' => 'cod-seller-under@example.com',
+            'link' => 'cod-seller-under',
+        ]);
+        $underThresholdProduct = $this->createProduct($underThresholdSeller);
+        $this->actingAs($buyer, 'sanctum')->postJson('/api/buyer/orders', [
+            'delivery_to' => 'Accra',
+            'payment_method' => 'CASH',
+            'items' => [['product_id' => $underThresholdProduct->id, 'quantity' => 1]],
+        ])->assertCreated();
+        $this->getJson('/api/show-products?link=cod-seller-under')
+            ->assertOk()
+            ->assertJsonPath('cod_available', true);
+
+        $underThresholdSeller->update(['cod_debt_balance' => -48.65]);
+        $this->getJson('/api/show-products?link=cod-seller-under')
+            ->assertOk()
+            ->assertJsonPath('cod_available', false);
+        $this->actingAs($buyer, 'sanctum')->postJson('/api/buyer/orders', [
+            'delivery_to' => 'Accra',
+            'payment_method' => 'CASH',
+            'items' => [['product_id' => $underThresholdProduct->id, 'quantity' => 1]],
+        ])->assertUnprocessable()
+            ->assertJsonValidationErrors('payment_method');
+
+        $underThresholdSeller->update(['cod_debt_balance' => 0, 'cod_reserved_commission' => 0]);
+        $underThresholdProduct->update(['price' => 4000]);
+        $this->actingAs($buyer, 'sanctum')->postJson('/api/buyer/orders', [
+            'delivery_to' => 'Accra',
+            'payment_method' => 'CASH',
+            'items' => [['product_id' => $underThresholdProduct->id, 'quantity' => 1]],
+        ])->assertUnprocessable()
+            ->assertJsonValidationErrors('payment_method');
+
+        $underThresholdProduct->update(['price' => 19]);
+
+        $this->actingAs($buyer, 'sanctum')->postJson('/api/buyer/orders', [
+            'delivery_to' => 'Accra',
+            'payment_method' => 'CASH',
+            'items' => [['product_id' => $underThresholdProduct->id, 'quantity' => 1]],
         ])->assertUnprocessable()
             ->assertJsonValidationErrors('payment_method');
     }
 
-    public function test_moolre_connection_failure_releases_cod_stock_and_commission_reservations(): void
+    public function test_cod_checkout_does_not_depend_on_a_moolre_collection(): void
     {
         Http::fake([
             '*/embed/link' => function () {
@@ -187,17 +226,18 @@ class CodCheckoutTest extends TestCase
             'delivery_to' => 'Accra',
             'payment_method' => 'CASH',
             'items' => [['product_id' => $product->id, 'quantity' => 1]],
-        ])->assertStatus(502);
+        ])->assertCreated();
 
-        $this->assertDatabaseHas('orders', ['payment_method' => 'CASH', 'status' => 'CANCELLED']);
-        $this->assertSame(2, $product->fresh()->quantity);
+        $this->assertDatabaseHas('orders', ['payment_method' => 'CASH', 'status' => 'PENDING']);
+        $this->assertSame(1, $product->fresh()->quantity);
         $this->assertDatabaseHas('users', [
             'id' => $seller->id,
-            'cod_reserved_commission' => '0.00',
+            'cod_reserved_commission' => '1.35',
         ]);
+        Http::assertNotSent(fn ($request) => str_contains($request->url(), '/embed/link'));
     }
 
-    public function test_failed_cod_fee_payment_releases_stock_and_commission_reservations(): void
+    public function test_seller_cancellation_releases_pending_cod_stock_and_commission_reservations(): void
     {
         Http::fake([
             '*/embed/link' => Http::response(['data' => ['authorization_url' => 'https://moolre.example/pay']], 200),
@@ -214,14 +254,17 @@ class CodCheckoutTest extends TestCase
             'items' => [['product_id' => $product->id, 'quantity' => 1]],
         ])->assertCreated();
         $order = Order::findOrFail($checkout->json('order.id'));
-        $payment = $order->payments()->firstOrFail();
-
-        $this->postJson('/api/moolre/callback', [
-            'data' => ['externalref' => $payment->reference],
+        $this->actingAs($seller, 'sanctum')->putJson('/api/update-status', [
+            'id' => $order->id,
+            'status' => 'CANCELLED',
         ])->assertOk();
 
         $this->assertDatabaseHas('orders', ['id' => $order->id, 'status' => 'CANCELLED']);
-        $this->assertDatabaseHas('payments', ['id' => $payment->id, 'payment_status' => 'FAILED']);
+        $this->assertDatabaseHas('payments', [
+            'order_id' => $order->id,
+            'payment_purpose' => 'COD_ORDER',
+            'payment_status' => 'PENDING',
+        ]);
         $this->assertSame(2, $product->fresh()->quantity);
         $this->assertDatabaseHas('users', ['id' => $seller->id, 'cod_reserved_commission' => '0.00']);
     }
@@ -243,18 +286,13 @@ class CodCheckoutTest extends TestCase
             'items' => [['product_id' => $product->id, 'quantity' => 1]],
         ])->assertCreated();
         $order = Order::findOrFail($checkout->json('order.id'));
-        $payment = $order->payments()->firstOrFail();
-        $this->postJson('/api/moolre/callback', [
-            'data' => ['externalref' => $payment->reference],
-        ])->assertOk();
-
         $this->travel(25)->hours();
         $this->actingAs($buyer, 'sanctum')
             ->getJson('/api/buyer/orders/'.$order->id.'/handoff-code')
             ->assertStatus(410);
     }
 
-    public function test_seller_cancellation_keeps_the_paid_cod_service_fee_and_creates_no_commission_debt(): void
+    public function test_seller_cancellation_releases_cod_debt_without_creating_a_commission_debt(): void
     {
         Http::fake([
             '*/embed/link' => Http::response(['data' => ['authorization_url' => 'https://moolre.example/pay']], 200),
@@ -272,16 +310,13 @@ class CodCheckoutTest extends TestCase
         ])->assertCreated();
         $order = Order::findOrFail($checkout->json('order.id'));
         $payment = $order->payments()->firstOrFail();
-        $this->postJson('/api/moolre/callback', [
-            'data' => ['externalref' => $payment->reference],
-        ])->assertOk();
 
         $this->actingAs($seller, 'sanctum')->putJson('/api/update-status', [
             'id' => $order->id,
             'status' => 'CANCELLED',
         ])->assertOk();
 
-        $this->assertDatabaseHas('payments', ['id' => $payment->id, 'payment_status' => 'PAID']);
+        $this->assertDatabaseHas('payments', ['id' => $payment->id, 'payment_status' => 'PENDING']);
         $this->assertDatabaseHas('users', [
             'id' => $seller->id,
             'cod_debt_balance' => '0.00',
