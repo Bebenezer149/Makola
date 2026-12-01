@@ -8,15 +8,19 @@ return new class extends Migration
 {
     public function up(): void
     {
-        Schema::table('payments', function (Blueprint $table) {
-            $table->unique('reference');
-        });
+        if (! Schema::hasIndex('payments', ['reference'], 'unique')) {
+            Schema::table('payments', function (Blueprint $table) {
+                $table->unique('reference');
+            });
+        }
     }
 
     public function down(): void
     {
-        Schema::table('payments', function (Blueprint $table) {
-            $table->dropUnique(['reference']);
-        });
+        if (Schema::hasIndex('payments', ['reference'], 'unique')) {
+            Schema::table('payments', function (Blueprint $table) {
+                $table->dropUnique(['reference']);
+            });
+        }
     }
 };

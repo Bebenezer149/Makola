@@ -1,42 +1,50 @@
 <?php
 
 use Illuminate\Database\Migrations\Migration;
+use Illuminate\Database\Schema\Blueprint;
 use Illuminate\Support\Facades\DB;
+use Illuminate\Support\Facades\Schema;
 
 return new class extends Migration
 {
     /**
-     * Run the migrations.
+     * Replace the legacy enum column with a portable string column.
      */
-    public function up()
+    public function up(): void
     {
-        if (DB::connection()->getDriverName() === 'sqlite') {
-            return;
+        $temporaryColumn = 'status_without_enum_check';
+        $hasStatus = Schema::hasColumn('orders', 'status');
+        $hasTemporaryStatus = Schema::hasColumn('orders', $temporaryColumn);
+
+        if (! $hasStatus && ! $hasTemporaryStatus) {
+            throw new \RuntimeException('The orders.status column is missing.');
         }
 
-        if (DB::connection()->getDriverName() === 'pgsql') {
-            DB::statement('ALTER TABLE orders DROP CONSTRAINT IF EXISTS orders_status_check');
+        if (! $hasTemporaryStatus) {
+            Schema::table('orders', function (Blueprint $table) use ($temporaryColumn) {
+                $table->string($temporaryColumn)->default('PENDING');
+            });
         }
 
-        DB::statement("
-        ALTER TABLE orders
-        ADD CONSTRAINT orders_status_check
-        CHECK (status IN ('PENDING','DELIVERED','CANCELLED','CONFIRMED'))
-    ");
+        if ($hasStatus) {
+            DB::table('orders')->update([
+                $temporaryColumn => DB::raw('status'),
+            ]);
+
+            Schema::table('orders', function (Blueprint $table) {
+                $table->dropColumn('status');
+            });
+        }
+
+        Schema::table('orders', function (Blueprint $table) use ($temporaryColumn) {
+            $table->renameColumn($temporaryColumn, 'status');
+        });
     }
 
     /**
-     * Reverse the migrations.
+     * Order-state validation is handled by the application so the column stays portable.
      */
     public function down(): void
     {
-        $driver = DB::connection()->getDriverName();
-
-        if ($driver === 'sqlite') {
-            return;
-        }
-
-        $dropClause = $driver === 'mysql' ? 'DROP CHECK' : 'DROP CONSTRAINT';
-        DB::statement("ALTER TABLE orders {$dropClause} orders_status_check");
     }
 };

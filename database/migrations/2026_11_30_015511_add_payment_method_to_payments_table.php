@@ -11,10 +11,11 @@ return new class extends Migration
      */
     public function up(): void
     {
-        Schema::table('payments', function (Blueprint $table) {
-            //
-            $table->enum('payment_method', ['CASH', 'MOMO'])->default('MOMO')->after('amount');
-        });
+        if (! Schema::hasColumn('payments', 'payment_method')) {
+            Schema::table('payments', function (Blueprint $table) {
+                $table->enum('payment_method', ['CASH', 'MOMO'])->default('MOMO')->after('amount');
+            });
+        }
     }
 
     /**
@@ -22,8 +23,10 @@ return new class extends Migration
      */
     public function down(): void
     {
-        Schema::table('payments', function (Blueprint $table) {
-            $table->dropColumn('payment_method');
-        });
+        if (Schema::hasColumn('payments', 'payment_method')) {
+            Schema::table('payments', function (Blueprint $table) {
+                $table->dropColumn('payment_method');
+            });
+        }
     }
 };

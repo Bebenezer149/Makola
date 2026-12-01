@@ -11,10 +11,11 @@ return new class extends Migration
      */
     public function up(): void
     {
-        Schema::table('orders', function (Blueprint $table) {
-            //
-            $table->boolean('is_token_expired')->default(false)->nullable()->after('payment_method');
-        });
+        if (! Schema::hasColumn('orders', 'is_token_expired')) {
+            Schema::table('orders', function (Blueprint $table) {
+                $table->boolean('is_token_expired')->default(false)->nullable()->after('payment_method');
+            });
+        }
     }
 
     /**
@@ -22,10 +23,10 @@ return new class extends Migration
      */
     public function down(): void
     {
-        Schema::table('orders', function (Blueprint $table) {
-            //
-            $table->dropColumn(['is_token_expired']);
-            
-        });
+        if (Schema::hasColumn('orders', 'is_token_expired')) {
+            Schema::table('orders', function (Blueprint $table) {
+                $table->dropColumn('is_token_expired');
+            });
+        }
     }
 };

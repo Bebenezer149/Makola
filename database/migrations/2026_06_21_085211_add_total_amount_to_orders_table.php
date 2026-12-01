@@ -11,10 +11,11 @@ return new class extends Migration
      */
     public function up(): void
     {
-        Schema::table('orders', function (Blueprint $table) {
-            //
-            $table->decimal('total_amount', 10, 2)->default(0)->after('status');
-        });
+        if (! Schema::hasColumn('orders', 'total_amount')) {
+            Schema::table('orders', function (Blueprint $table) {
+                $table->decimal('total_amount', 10, 2)->default(0)->after('status');
+            });
+        }
     }
 
     /**
@@ -22,9 +23,10 @@ return new class extends Migration
      */
     public function down(): void
     {
-        Schema::table('orders', function (Blueprint $table) {
-            //
-            $table->dropColumn('total_amount');
-        });
+        if (Schema::hasColumn('orders', 'total_amount')) {
+            Schema::table('orders', function (Blueprint $table) {
+                $table->dropColumn('total_amount');
+            });
+        }
     }
 };

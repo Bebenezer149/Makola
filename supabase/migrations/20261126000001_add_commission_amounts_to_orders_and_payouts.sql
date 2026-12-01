@@ -1,12 +1,12 @@
 BEGIN;
 
 ALTER TABLE public.orders
-    ADD COLUMN IF NOT EXISTS subtotal_amount numeric(10, 2) DEFAULT 0,
-    ADD COLUMN IF NOT EXISTS commission_amount numeric(10, 2) DEFAULT 0;
+    ADD COLUMN IF NOT EXISTS subtotal_amount numeric(10, 2),
+    ADD COLUMN IF NOT EXISTS commission_amount numeric(10, 2);
 
 UPDATE public.orders
 SET subtotal_amount = COALESCE(total_amount, 0)
-WHERE subtotal_amount IS NULL OR subtotal_amount = 0;
+WHERE subtotal_amount IS NULL;
 
 UPDATE public.orders
 SET commission_amount = 0
@@ -19,12 +19,12 @@ ALTER TABLE public.orders
     ALTER COLUMN commission_amount SET NOT NULL;
 
 ALTER TABLE public.payouts
-    ADD COLUMN IF NOT EXISTS service_fee numeric(10, 2) DEFAULT 0,
-    ADD COLUMN IF NOT EXISTS transfer_amount numeric(10, 2) DEFAULT 0;
+    ADD COLUMN IF NOT EXISTS service_fee numeric(10, 2),
+    ADD COLUMN IF NOT EXISTS transfer_amount numeric(10, 2);
 
 UPDATE public.payouts
 SET transfer_amount = COALESCE(payout_amount, 0)
-WHERE transfer_amount IS NULL OR transfer_amount = 0;
+WHERE transfer_amount IS NULL;
 
 UPDATE public.payouts
 SET service_fee = 0

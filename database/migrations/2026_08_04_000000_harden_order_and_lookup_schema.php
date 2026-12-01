@@ -10,43 +10,46 @@ return new class extends Migration
     {
         Schema::table('orderitems', function (Blueprint $table) {
             $table->decimal('subtotal', 10, 2)->change();
-            $table->index('order_id');
-            $table->index('product_id');
         });
 
-        Schema::table('products', function (Blueprint $table) {
-            $table->index('vendor_id');
-        });
+        $this->ensureIndex('orderitems', ['order_id']);
+        $this->ensureIndex('orderitems', ['product_id']);
+        $this->ensureIndex('products', ['vendor_id']);
+        $this->ensureIndex('orders', ['vendor_id', 'created_at']);
+        $this->ensureIndex('orders', ['vendor_id', 'status']);
+        $this->ensureIndex('users', ['link']);
+    }
 
-        Schema::table('orders', function (Blueprint $table) {
-            $table->index(['vendor_id', 'created_at']);
-            $table->index(['vendor_id', 'status']);
-        });
+    private function ensureIndex(string $tableName, array $columns): void
+    {
+        if (! Schema::hasIndex($tableName, $columns)) {
+            Schema::table($tableName, function (Blueprint $table) use ($columns) {
+                $table->index($columns);
+            });
+        }
+    }
 
-        Schema::table('users', function (Blueprint $table) {
-            $table->index('link');
-        });
+    private function dropIndexIfPresent(string $tableName, array $columns): void
+    {
+        if (Schema::hasIndex($tableName, $columns)) {
+            Schema::table($tableName, function (Blueprint $table) use ($columns) {
+                $table->dropIndex($columns);
+            });
+        }
     }
 
     public function down(): void
     {
+        $this->dropIndexIfPresent('orderitems', ['order_id']);
+        $this->dropIndexIfPresent('orderitems', ['product_id']);
+
         Schema::table('orderitems', function (Blueprint $table) {
-            $table->dropIndex(['order_id']);
-            $table->dropIndex(['product_id']);
             $table->integer('subtotal')->change();
         });
 
-        Schema::table('products', function (Blueprint $table) {
-            $table->dropIndex(['vendor_id']);
-        });
-
-        Schema::table('orders', function (Blueprint $table) {
-            $table->dropIndex(['vendor_id', 'created_at']);
-            $table->dropIndex(['vendor_id', 'status']);
-        });
-
-        Schema::table('users', function (Blueprint $table) {
-            $table->dropIndex(['link']);
-        });
+        $this->dropIndexIfPresent('products', ['vendor_id']);
+        $this->dropIndexIfPresent('orders', ['vendor_id', 'created_at']);
+        $this->dropIndexIfPresent('orders', ['vendor_id', 'status']);
+        $this->dropIndexIfPresent('users', ['link']);
     }
 };

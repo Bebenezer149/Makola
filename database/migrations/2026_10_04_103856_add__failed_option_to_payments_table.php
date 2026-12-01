@@ -12,7 +12,7 @@ return new class extends Migration
      */
     public function up(): void
     {
-        $this->replacePaymentStatusConstraint(['PENDING', 'PAID', 'FAILED', 'REFUNDED', 'DISPUTED']);
+        $this->replacePaymentStatusColumn('payment_status_unconstrained');
     }
 
     /**
@@ -20,39 +20,52 @@ return new class extends Migration
      */
     public function down(): void
     {
-        DB::table('payments')
-            ->where('payment_status', 'FAILED')
-            ->update(['payment_status' => 'PENDING']);
+        if (Schema::hasColumn('payments', 'payment_status')) {
+            DB::table('payments')
+                ->where('payment_status', 'FAILED')
+                ->update(['payment_status' => 'PENDING']);
+        }
 
-        $this->replacePaymentStatusConstraint(['PENDING', 'PAID', 'REFUNDED', 'DISPUTED']);
+        $this->replacePaymentStatusColumn(
+            'payment_status_legacy',
+            ['PENDING', 'PAID', 'REFUNDED', 'DISPUTED']
+        );
     }
 
     /**
-     * PostgreSQL enums are represented as varchar columns with check constraints.
-     * Replacing the constraint avoids Laravel emitting invalid ALTER COLUMN SQL.
+     * Rebuilding the column removes driver-specific enum constraints without raw SQL.
      */
-    private function replacePaymentStatusConstraint(array $statuses): void
+    private function replacePaymentStatusColumn(string $temporaryColumn, ?array $enumValues = null): void
     {
-        if (DB::getDriverName() === 'pgsql') {
-            DB::statement('ALTER TABLE payments DROP CONSTRAINT IF EXISTS payments_payment_status_check');
+        $hasStatus = Schema::hasColumn('payments', 'payment_status');
+        $hasTemporaryStatus = Schema::hasColumn('payments', $temporaryColumn);
 
-            $allowedStatuses = implode(', ', array_map(
-                static fn (string $status): string => "'" . str_replace("'", "''", $status) . "'",
-                $statuses
-            ));
-
-            DB::statement(
-                'ALTER TABLE payments ADD CONSTRAINT payments_payment_status_check '
-                . 'CHECK (payment_status IN (' . $allowedStatuses . '))'
-            );
-
-            return;
+        if (! $hasStatus && ! $hasTemporaryStatus) {
+            throw new \RuntimeException('The payments.payment_status column is missing.');
         }
 
-        Schema::table('payments', function (Blueprint $table) use ($statuses) {
-            $table->enum('payment_status', $statuses)
-                ->default('PENDING')
-                ->change();
+        if (! $hasTemporaryStatus) {
+            Schema::table('payments', function (Blueprint $table) use ($temporaryColumn, $enumValues) {
+                if ($enumValues === null) {
+                    $table->string($temporaryColumn)->default('PENDING');
+                } else {
+                    $table->enum($temporaryColumn, $enumValues)->default('PENDING');
+                }
+            });
+        }
+
+        if ($hasStatus) {
+            DB::table('payments')->update([
+                $temporaryColumn => DB::raw('payment_status'),
+            ]);
+
+            Schema::table('payments', function (Blueprint $table) {
+                $table->dropColumn('payment_status');
+            });
+        }
+
+        Schema::table('payments', function (Blueprint $table) use ($temporaryColumn) {
+            $table->renameColumn($temporaryColumn, 'payment_status');
         });
     }
 };

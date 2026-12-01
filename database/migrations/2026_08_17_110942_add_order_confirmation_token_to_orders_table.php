@@ -11,10 +11,11 @@ return new class extends Migration
      */
     public function up(): void
     {
-        Schema::table('orders', function (Blueprint $table) {
-            //
-            $table->string('order_confirmation_token')->nullable()->after('payment_method');
-        });
+        if (! Schema::hasColumn('orders', 'order_confirmation_token')) {
+            Schema::table('orders', function (Blueprint $table) {
+                $table->string('order_confirmation_token')->nullable()->after('payment_method');
+            });
+        }
     }
 
     /**
@@ -22,9 +23,10 @@ return new class extends Migration
      */
     public function down(): void
     {
-        Schema::table('orders', function (Blueprint $table) {
-            //
-            $table->dropColumn(['order_confirmation_token']);
-        });
+        if (Schema::hasColumn('orders', 'order_confirmation_token')) {
+            Schema::table('orders', function (Blueprint $table) {
+                $table->dropColumn('order_confirmation_token');
+            });
+        }
     }
 };
