@@ -172,6 +172,44 @@ class OrderPaymentGateTest extends TestCase
         $this->assertNull(Cache::get('confirmation_token_'.$orderId));
     }
 
+    public function test_order_checkout_defaults_payment_method_to_momo(): void
+    {
+        Http::fake([
+            '*/embed/link' => Http::response(['status' => 1], 200),
+        ]);
+
+        $vendor = $this->createVendor();
+        $product = Product::create([
+            'vendor_id' => $vendor->id,
+            'product_name' => 'MOMO Default Product',
+            'description' => 'Product used for MOMO default tests',
+            'category' => 'Others',
+            'price' => 45,
+            'quantity' => 2,
+            'img' => 'placeholder',
+            'status' => 'AVAILABLE',
+        ]);
+
+        $this->postJson('/api/create-order', [
+            'customer_name' => 'MOMO Buyer',
+            'phone_number' => '233200000002',
+            'delivery_to' => 'Accra',
+            'items' => [
+                ['product_id' => $product->id, 'quantity' => 1],
+            ],
+        ])->assertCreated()
+            ->assertJsonPath('order.payment_method', 'MOMO');
+
+        $this->assertDatabaseHas('orders', [
+            'customer_name' => 'MOMO Buyer',
+            'payment_method' => 'MOMO',
+        ]);
+        $this->assertDatabaseHas('payments', [
+            'payment_method' => 'MOMO',
+            'payment_status' => 'PENDING',
+        ]);
+    }
+
     public function test_callback_status_is_verified_with_moolre_not_trusted_from_payload(): void
     {
         Http::fake([

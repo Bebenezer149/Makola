@@ -31,7 +31,7 @@ class OrderController extends Controller
             'customer_name' => 'required|string|max:255',
             'phone_number' => 'required|string|max:255',
             'delivery_to' => 'required|string|max:255',
-            'payment_method' => 'required|string|in:MOMO,CASH',
+            'payment_method' => 'sometimes|required|string|in:MOMO,CASH',
             'additional_notes' => 'nullable|string|max:1000',
             'items' => 'required|array|min:1|max:100',
             'items.*.product_id' => 'required|integer|exists:products,id',
