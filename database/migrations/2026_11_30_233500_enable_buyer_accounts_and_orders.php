@@ -10,11 +10,14 @@ return new class extends Migration
     {
         Schema::table('users', function (Blueprint $table) {
             $table->string('business_name')->nullable()->change();
+            $table->string('link')->nullable()->change();
             $table->string('email')->nullable()->change();
         });
 
         Schema::table('orders', function (Blueprint $table) {
-            $table->foreignId('buyer_id')->nullable()->after('vendor_id')->constrained('users')->nullOnDelete();
+            $table->foreignId('buyer_id')->nullable()->after('vendor_id');
+            $table->foreign('buyer_id')->references('id')->on('users')->nullOnDelete();
+            $table->index('buyer_id');
         });
     }
 
@@ -26,6 +29,7 @@ return new class extends Migration
 
         Schema::table('users', function (Blueprint $table) {
             $table->string('email')->nullable(false)->change();
+            $table->string('link')->nullable(false)->change();
             $table->string('business_name')->nullable(false)->change();
         });
     }

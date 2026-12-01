@@ -13,7 +13,7 @@ return new class extends Migration
     {
         Schema::table('payments', function (Blueprint $table) {
             //
-            $table->enum("payment_method",['CASH','MOMO'])->after('amount');
+            $table->enum('payment_method', ['CASH', 'MOMO'])->default('MOMO')->after('amount');
         });
     }
 

@@ -9,8 +9,6 @@ use Illuminate\Support\Str;
 
 class AuthController extends Controller
 {
-    //
-
     public function registerVendor(Request $request)
     {
         $validated = $request->validate([
@@ -24,38 +22,32 @@ class AuthController extends Controller
 
         ]);
 
-        if ($validated['role'] === "SELLER") {
-            $link = Str::slug($validated['business_name']);
-            $count = 1;
+        $link = Str::slug($validated['business_name']);
+        $count = 1;
 
-            $originalLink = $link;
+        $originalLink = $link;
 
-            while (User::where('link', $link)->exists()) {
-                $link = $originalLink . '-' . $count;
-                $count++;
-            }
-
-
-            $validated['password'] = Hash::make(
-                $validated['password']
-            );
-
-            $user = User::create([
-                'link' => $link,
-                ...$validated
-            ]);
-
-            $token = $user->createToken('vendor-token')->plainTextToken;
-            return response()->json([
-                'message' => 'User Created Successfully',
-                'user' => $user,
-                'token' => $token
-            ]);
+        while (User::where('link', $link)->exists()) {
+            $link = $originalLink . '-' . $count;
+            $count++;
         }
 
+
+        $validated['password'] = Hash::make(
+            $validated['password']
+        );
+
+        $user = User::create([
+            'link' => $link,
+            ...$validated
+        ]);
+
+        $token = $user->createToken('vendor-token')->plainTextToken;
         return response()->json([
-            'message' => "You didn't register as a seller"
-        ], 401);
+            'message' => 'User Created Successfully',
+            'user' => $user,
+            'token' => $token
+        ]);
     }
 
     public function loginVendor(Request $request)
@@ -104,15 +96,24 @@ class AuthController extends Controller
     public function updateUser(Request $request)
     {
         $user = $request->user();
-        $validated = $request->validate([
+        $rules = [
             'first_name' => 'nullable|string|max:255',
             'last_name' => 'nullable|string|max:255',
-            'business_name' => 'nullable|string|max:255',
-            'profile_picture' => 'nullable|url|max:2048',
-            'banner' => 'nullable|url|max:2048',
             'phone_number' => 'nullable|string|max:20|unique:users,phone_number,' . $user->id,
-            'email' => 'nullable|email|max:255|unique:users,email,' . $user->id
-        ]);
+            'email' => 'nullable|email|max:255|unique:users,email,' . $user->id,
+        ];
+
+        if ($user->role === 'BUYER') {
+            $rules['business_name'] = 'prohibited';
+            $rules['profile_picture'] = 'prohibited';
+            $rules['banner'] = 'prohibited';
+        } else {
+            $rules['business_name'] = 'nullable|string|max:255';
+            $rules['profile_picture'] = 'nullable|url|max:2048';
+            $rules['banner'] = 'nullable|url|max:2048';
+        }
+
+        $validated = $request->validate($rules);
 
         // Handle business_name update to regenerate link
         if (isset($validated['business_name']) && $validated['business_name'] !== $user->business_name) {
@@ -151,12 +152,6 @@ class AuthController extends Controller
             "user" => $user
         ]);
     }
-
-    // public function getAll(Request $request){
-    //    $users= User::all($request->all());
-    //    return response()->json($users);
-    // }
-
 
     public function registerBuyer(Request $request)
     {

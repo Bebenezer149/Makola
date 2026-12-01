@@ -5,7 +5,9 @@ namespace App\Http\Controllers;
 use App\Models\Order;
 use App\Models\Payment;
 use App\Services\PaymentService;
+use Illuminate\Http\Client\ConnectionException;
 use Illuminate\Http\Request;
+use Illuminate\Support\Facades\Log;
 
 class PaymentController extends Controller
 {
@@ -23,12 +25,11 @@ class PaymentController extends Controller
 
     public function receiveCallback(Request $request)
     {
-        $data = $request->all();
+        // The callback is unauthenticated, so only the reference is taken from it.
+        // The status is always re-fetched from Moolre before anything is marked paid.
+        $reference = $request->input('data.externalref');
 
-        $reference = $data['data']['externalref'] ?? null;
-        $status = $data['data']['txstatus'] ?? null;
-
-        if (!$reference) {
+        if (!is_string($reference) || $reference === '') {
             return response()->json([
                 'message' => 'Could not find reference',
             ], 400);
@@ -52,6 +53,23 @@ class PaymentController extends Controller
 
         $paymentService = app(PaymentService::class);
 
+        try {
+            $providerResponse = $paymentService->transactionStatus($reference);
+        } catch (ConnectionException $exception) {
+            Log::warning('Moolre callback status verification failed.', [
+                'reference' => $reference,
+                'exception' => $exception->getMessage(),
+            ]);
+
+            return response()->json([
+                'message' => 'Could not verify payment status',
+            ], 503);
+        }
+
+        $status = $providerResponse->successful()
+            ? $providerResponse->json('data.txstatus')
+            : null;
+
         if ((string) $status === '1') {
             $paymentService->markPaymentPaid($payment);
             $payment->refresh();
@@ -61,7 +79,7 @@ class PaymentController extends Controller
             ]);
         }
 
-        if ((string) $status === '3') {
+        if ($paymentService->isFailedStatus($status)) {
             $paymentService->markPaymentFailed($payment);
             $payment->refresh();
 

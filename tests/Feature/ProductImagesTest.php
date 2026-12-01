@@ -16,6 +16,7 @@ class ProductImagesTest extends TestCase
         $vendor = User::create([
             'first_name' => 'Product',
             'last_name' => 'Vendor',
+            'link' => 'product-vendor',
             'business_name' => 'Product Vendor',
             'phone_number' => '233200000001',
             'email' => 'product-vendor@example.com',

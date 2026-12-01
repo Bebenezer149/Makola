@@ -9,11 +9,11 @@ class MoolreService
 
    public static function sendMessage(string  $phone, string $message){
         $response=Http::withHeaders([
-            'X-API-VASKEY'=>env('MOOLRE_API_VASKEY'),
+            'X-API-VASKEY'=>config('services.moolre.api_vaskey'),
             'Content-Type'=>'application/json'
-        ])->post('https://api.moolre.com/open/sms/send',[
+        ])->post(rtrim(config('services.moolre.api_url'), '/').'/open/sms/send',[
             'type'=>1,
-            'senderid'=>'BlueSpace',
+            'senderid'=>config('services.moolre.senderid'),
             'network'=>"TELECEL",
             "messages"=>[
                 [

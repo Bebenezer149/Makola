@@ -3,6 +3,7 @@
 namespace Tests\Feature;
 
 use App\Models\Order;
+use App\Models\OrderItem;
 use App\Models\Payment;
 use App\Models\Product;
 use App\Models\User;
@@ -49,7 +50,10 @@ class OrderPaymentGateTest extends TestCase
 
     public function test_paid_callback_exposes_order_and_delivery_credits_seller_once(): void
     {
-        Http::fake();
+        Http::fake([
+            '*/open/transact/status' => Http::response(['data' => ['txstatus' => 1]], 200),
+            '*' => Http::response([], 200),
+        ]);
 
         $vendor = $this->createVendor();
         $order = $this->createOrder($vendor);
@@ -72,7 +76,11 @@ class OrderPaymentGateTest extends TestCase
             'id' => $order->id,
             'status' => 'PENDING',
         ]);
-        Http::assertSentCount(1);
+        // Two status verifications (one per callback) and a single seller SMS.
+        Http::assertSentCount(3);
+        Http::assertSent(fn ($request) => str_contains($request->url(), '/open/transact/status')
+            && $request->data()['id'] === $payment->reference
+        );
 
         $this->actingAs($vendor, 'sanctum');
         $this->getJson('/api/orders')
@@ -164,11 +172,115 @@ class OrderPaymentGateTest extends TestCase
         $this->assertNull(Cache::get('confirmation_token_'.$orderId));
     }
 
+    public function test_callback_status_is_verified_with_moolre_not_trusted_from_payload(): void
+    {
+        Http::fake([
+            '*/open/transact/status' => Http::response(['data' => ['txstatus' => 0]], 200),
+            '*' => Http::response([], 200),
+        ]);
+
+        $vendor = $this->createVendor();
+        $order = $this->createOrder($vendor);
+        $payment = $order->payments()->firstOrFail();
+
+        $this->postJson('/api/moolre/callback', [
+            'data' => [
+                'externalref' => $payment->reference,
+                'txstatus' => 1,
+            ],
+        ])->assertOk();
+
+        $this->assertDatabaseHas('payments', [
+            'id' => $payment->id,
+            'payment_status' => 'PENDING',
+        ]);
+    }
+
+    public function test_callback_marks_payment_failed_when_moolre_reports_txstatus_two(): void
+    {
+        Http::fake([
+            '*/open/transact/status' => Http::response(['data' => ['txstatus' => 2]], 200),
+        ]);
+
+        $vendor = $this->createVendor();
+        $order = $this->createOrder($vendor);
+        $payment = $order->payments()->firstOrFail();
+
+        $this->postJson('/api/moolre/callback', [
+            'data' => ['externalref' => $payment->reference],
+        ])->assertOk();
+
+        $this->assertDatabaseHas('payments', [
+            'id' => $payment->id,
+            'payment_status' => 'FAILED',
+        ]);
+    }
+
+    public function test_vendor_order_list_includes_items_with_product_names(): void
+    {
+        $vendor = $this->createVendor();
+        $order = $this->createOrder($vendor);
+        $order->payments()->update(['payment_status' => 'PAID']);
+        $product = Product::create([
+            'vendor_id' => $vendor->id,
+            'product_name' => 'Kente Scarf',
+            'description' => 'Handwoven',
+            'price' => 45,
+            'quantity' => 1,
+            'img' => 'https://images.example.com/scarf.jpg',
+            'status' => 'AVAILABLE',
+        ]);
+        OrderItem::create([
+            'order_id' => $order->id,
+            'product_id' => $product->id,
+            'unit_price' => 45,
+            'subtotal' => 45,
+            'quantity' => 1,
+        ]);
+
+        $this->actingAs($vendor, 'sanctum')
+            ->getJson('/api/orders')
+            ->assertOk()
+            ->assertJsonPath('order.0.items.0.quantity', 1)
+            ->assertJsonPath('order.0.items.0.product.product_name', 'Kente Scarf');
+    }
+
+    public function test_order_confirmation_returns_items_and_404s_for_unknown_token(): void
+    {
+        $vendor = $this->createVendor();
+        $order = $this->createOrder($vendor);
+        $product = Product::create([
+            'vendor_id' => $vendor->id,
+            'product_name' => 'Kente Scarf',
+            'description' => 'Handwoven',
+            'price' => 45,
+            'quantity' => 1,
+            'img' => 'https://images.example.com/scarf.jpg',
+            'status' => 'AVAILABLE',
+        ]);
+        OrderItem::create([
+            'order_id' => $order->id,
+            'product_id' => $product->id,
+            'unit_price' => 45,
+            'subtotal' => 45,
+            'quantity' => 1,
+        ]);
+
+        $this->getJson('/api/order-confirmation?token='.$order->order_confirmation_token)
+            ->assertOk()
+            ->assertJsonPath('order.items.0.quantity', 1)
+            ->assertJsonPath('order.items.0.product.product_name', 'Kente Scarf');
+
+        $this->getJson('/api/order-confirmation?token=missing')
+            ->assertNotFound();
+    }
+
     private function createVendor(string $email = 'order-vendor@example.com', string $phone = '233200000001'): User
     {
         return User::create([
             'first_name' => 'Order',
             'last_name' => 'Vendor',
+            'link' => 'order-vendor',
             'business_name' => 'Order Vendor',
             'phone_number' => $phone,
             'email' => $email,

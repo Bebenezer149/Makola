@@ -5,7 +5,6 @@ use App\Http\Controllers\DashboardController;
 use App\Http\Controllers\ForgotPasswordController;
 use App\Http\Controllers\LedgerController;
 use App\Http\Controllers\MarketplaceController;
-use App\Http\Controllers\MoolreController;
 use App\Http\Controllers\OrderController;
 use App\Http\Controllers\OtpController;
 use App\Http\Controllers\PaymentController;
@@ -13,12 +12,10 @@ use App\Http\Controllers\PayoutController;
 use App\Http\Controllers\PaystackController;
 use App\Http\Controllers\ProductController;
 use App\Http\Controllers\ResetPasswordController;
-use App\Http\Controllers\smessController;
+use App\Http\Controllers\StoreInsightsController;
+use App\Http\Controllers\StoreTrackingController;
 use App\Http\Controllers\TransactionsController;
 use App\Http\Controllers\WhatsAppController;
-use Illuminate\Http\Request;
-use Illuminate\Support\Facades\Auth;
-use Illuminate\Support\Facades\Mail;
 use Illuminate\Support\Facades\Route;
 
 
@@ -55,8 +52,8 @@ Route::middleware(['auth:sanctum', 'role:SELLER'])->group(function () {
 });
 
 // -------------------------------------Order Routes-----------------------------------------------
-// Customers do not need an account to place an order. The vendor is derived
-// from the selected products; clients must never supply a vendor id.
+// Guest checkout remains supported for existing clients. Signed-in buyers use
+// /buyer/orders so their orders are saved to their account.
 Route::post('/create-order', [OrderController::class, 'createOrder'])->middleware('throttle:orders');
 Route::post('/delivered',[OrderController::class, 'getTokenAndUpdateStatus'])->middleware('throttle:orders');
 
@@ -80,12 +77,10 @@ Route::post('/reset-password', [ResetPasswordController::class, 'resetPassword']
 
 Route::get('/whatsapp/webhook', [WhatsAppController::class, 'verify']);
 Route::post('/whatsapp/webhook', [WhatsAppController::class, 'webhook']);
-Route::post('/send-message', [MoolreController::class, 'SendSms']);
-Route::post('/send-otp', [OtpController::class, 'sendOtp']);
-Route::post('/verify-otp', [OtpController::class, 'verifyOTP']);
+Route::post('/send-otp', [OtpController::class, 'sendOtp'])->middleware('throttle:otp-send');
+Route::post('/verify-otp', [OtpController::class, 'verifyOTP'])->middleware('throttle:otp-verify');
 
-Route::get('/all-users', [AuthController::class, 'getAll']);
-Route::get("/order-confirmation", [OrderController::class, 'getByToken']);
+Route::get("/order-confirmation", [OrderController::class, 'getByToken'])->middleware('throttle:orders');
 
 // -------------MArketplace-------------------------------------
 
@@ -114,7 +109,11 @@ Route::middleware(['auth:sanctum', 'role:SELLER'])->group(function () {
 // Paystack Account creator-----------------------------
 
 
-Route::post('/paystack/create-account',[PaystackController::class,'createAccount']);
+Route::post('/paystack/create-account',[PaystackController::class,'createAccount'])->middleware(['auth:sanctum', 'role:SELLER']);
 
-// Cash payment route
 Route::post('/verify-transaction', [OrderController::class, 'verifyTransactionToken'])->middleware(['auth:sanctum', 'role:SELLER']);
+
+// ----------------- Storefront analytics ----------------------------
+
+Route::post('/track', [StoreTrackingController::class, 'track'])->middleware('throttle:tracking');
+Route::get('/store-insights', [StoreInsightsController::class, 'show'])->middleware(['auth:sanctum', 'role:SELLER']);

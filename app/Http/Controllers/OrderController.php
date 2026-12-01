@@ -2,7 +2,6 @@
 
 namespace App\Http\Controllers;
 
-use App\Jobs\SendSmsJob;
 use App\Models\Ledger;
 use App\Models\Order;
 use App\Models\OrderItem;
@@ -11,19 +10,20 @@ use App\Models\Product;
 use App\Models\User;
 use App\Services\MoolreService;
 use App\Services\PaymentService;
-use Exception;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\Cache;
 use Illuminate\Support\Facades\DB;
-use Illuminate\Support\Facades\Log;
-use Illuminate\Validation\Rules\Exists;
 use Illuminate\Validation\ValidationException;
 use Str;
 
 class OrderController extends Controller
 {
-    //
-    public function createOrder(Request $request, ?User $buyer = null)
+    public function createOrder(Request $request)
+    {
+        return $this->processOrder($request);
+    }
+
+    private function processOrder(Request $request, ?User $buyer = null)
     {
 
         $validated = $request->validate([
@@ -31,8 +31,8 @@ class OrderController extends Controller
             'customer_name' => 'required|string|max:255',
             'phone_number' => 'required|string|max:255',
             'delivery_to' => 'required|string|max:255',
-            'payment_method'=>"string|required|in:MOMO,CASH",
-            'additional_notes' => 'required|string',
+            'payment_method' => 'required|string|in:MOMO,CASH',
+            'additional_notes' => 'nullable|string|max:1000',
             'items' => 'required|array|min:1|max:100',
             'items.*.product_id' => 'required|integer|exists:products,id',
             'items.*.quantity' => 'required|integer|min:1',
@@ -69,7 +69,7 @@ class OrderController extends Controller
                 'customer_name' => $validated['customer_name'],
                 'phone_number' => $validated['phone_number'],
                 'delivery_to' => $validated['delivery_to'],
-                'additional_notes' => $validated['additional_notes'],
+                'additional_notes' => $validated['additional_notes'] ?? '',
                 'payment_method' => $validated['payment_method'],
                 'status' => 'PENDING',
                 'total_amount' => 0,
@@ -99,7 +99,7 @@ class OrderController extends Controller
 
 
 
-            $token = Str::random(8);
+            $token = Str::random(32);
             $subtotal = round($total, 2);
             $commission = min(round($subtotal * 0.02, 2), 5.00);
             $order->update([
@@ -112,46 +112,42 @@ class OrderController extends Controller
             return $order;
         }, 3);
 
-       if($order->payment_method==="MOMO"){
-         $pay = app(PaymentService::class);
-        $paymentResponse = $pay->createPayment($order);
+        if ($order->payment_method === 'MOMO') {
+            $paymentResponse = app(PaymentService::class)->createPayment($order);
 
-        if ($paymentResponse->getStatusCode() >= 400) {
-            $this->releaseOrderReservation($order->id);
+            if ($paymentResponse->getStatusCode() >= 400) {
+                $this->releaseOrderReservation($order->id);
+
+                return response()->json([
+                    'message' => 'Could not start payment for this order.',
+                    'payment_data' => $paymentResponse->getData(true),
+                ], $paymentResponse->getStatusCode());
+            }
 
             return response()->json([
-                'message' => 'Could not start payment for this order.',
-                'payment_data' => $paymentResponse->getData(true),
-            ], $paymentResponse->getStatusCode());
+                'message' => 'Order created. Complete payment to submit it to the seller.',
+                'order' => $order,
+                'payment_data' => $paymentResponse,
+            ], 201);
         }
 
-        return response()->json([
-            'message' => 'Order created. Complete payment to submit it to the seller.',
-            'order' => $order,
-            'payment_data' => $paymentResponse,
-        ], 201);
-       }
-       else{
-            if($order->payment_method==="CASH"){
-                $cashToken=(string) random_int(100000, 999999);
-                 $payment = Payment::create([
+        $cashToken = (string) random_int(100000, 999999);
+        $payment = Payment::create([
                 'order_id' => $order->id,
                 'vendor_id' => $order->vendor_id,
                 'amount' => $order->total_amount,
-                "reference" => "BS-".Str::random(6),
-                "payment_method"=>"CASH",
-                "payment_status" => "PENDING"
-            ]);
-                Cache::put("confirmation_token_".$order->id, $cashToken, now()->addDay());
+                'reference' => 'BS-'.Str::random(6),
+                'payment_method' => 'CASH',
+                'payment_status' => 'PENDING',
+        ]);
+        Cache::put('confirmation_token_'.$order->id, $cashToken, now()->addDay());
 
-            return response()->json([
-                'message'=>"Cash token stored",
-                "token"=>$cashToken,
-                "payment"=>$payment,
-                'order'=>$order
-            ]);
-            }
-       }
+        return response()->json([
+            'message' => 'Cash token stored',
+            'token' => $cashToken,
+            'payment' => $payment,
+            'order' => $order,
+        ]);
     }
 
     public function createBuyerOrder(Request $request)
@@ -167,7 +163,7 @@ class OrderController extends Controller
            'phone_number' => $buyer->phone_number,
        ]);
 
-       return $this->createOrder($request, $buyer);
+       return $this->processOrder($request, $buyer);
     }
 
     public function fetchBuyerOrders(Request $request)
@@ -176,23 +172,22 @@ class OrderController extends Controller
        $orders = Order::where('buyer_id', $buyer->id)
            ->with('Items.product')
            ->latest()
-           ->get()
-           ->map(function (Order $order) {
-               $confirmationUrl = null;
-               if (
-                   $order->status === 'CONFIRMED'
-                   && $order->order_confirmation_token
-                   && ! $order->is_token_expired
-               ) {
-                   $confirmationUrl = rtrim((string) env('FRONTEND_URL', ''), '/')
-                       .'/confirm-order/'.$order->order_confirmation_token;
-               }
+           ->get();
 
-               $order->makeHidden('order_confirmation_token');
-               $order->setAttribute('confirmation_url', $confirmationUrl);
+       foreach ($orders as $order) {
+           $confirmationUrl = null;
+           if (
+               $order->status === 'CONFIRMED'
+               && $order->order_confirmation_token
+               && ! $order->is_token_expired
+           ) {
+               $confirmationUrl = rtrim((string) config('app.frontend_url'), '/')
+                   .'/confirm-order/'.$order->order_confirmation_token;
+           }
 
-               return $order;
-           });
+           $order->makeHidden('order_confirmation_token');
+           $order->setAttribute('confirmation_url', $confirmationUrl);
+       }
 
        return response()->json([
            'message' => 'Buyer orders retrieved successfully.',
@@ -200,13 +195,13 @@ class OrderController extends Controller
        ]);
     }
 
-    public function fetchOrders(Request $request)
+    public function fetchOrders()
     {
         $foundOrder = Order::paid()
             ->where('vendor_id', auth()->id())
+            ->with('Items.product:id,product_name,img')
             ->orderBy('created_at', 'desc')
             ->get();
-
 
         return response()->json([
             'message' => 'Orders retrieved successfully',
@@ -224,7 +219,6 @@ class OrderController extends Controller
             ->with('Items.product')
             ->firstOrFail();
 
-        // $foundOrder->load('Items.product');
         return response()->json([
             'message' => 'Found Order Successfully',
             'order_details' => $foundOrder
@@ -335,7 +329,7 @@ class OrderController extends Controller
             $sms = MoolreService::sendMessage(
                 $foundOrder->phone_number,
                 "Hey there, your order has been confirmed and will be dispatched soon. Let us know when it arrives here " .
-                    env('FRONTEND_URL') . '/confirm-order/' . $foundOrder->order_confirmation_token .
+                    config('app.frontend_url') . '/confirm-order/' . $foundOrder->order_confirmation_token .
                     ' Thanks for buying from ' . $request->user()->business_name
             );
         }
@@ -465,17 +459,20 @@ class OrderController extends Controller
 
     public function getByToken(Request $request)
     {
-        $token = $request->token;
+        $token = $request->query('token');
 
-        $order = Order::where('order_confirmation_token', $token)->first();
+        $order = is_string($token) && $token !== ''
+            ? Order::where('order_confirmation_token', $token)->with('Items.product')->first()
+            : null;
+
         if ($order) {
             return response()->json([
                 'order' => $order
             ]);
         }
         return response()->json([
-            'order' => "Couldn't find order"
-        ]);
+            'message' => "Couldn't find order"
+        ], 404);
     }
 
 

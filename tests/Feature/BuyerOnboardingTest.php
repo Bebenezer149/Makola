@@ -48,6 +48,14 @@ class BuyerOnboardingTest extends TestCase
         $this->actingAs($buyer, 'sanctum')
             ->getJson('/api/products')
             ->assertForbidden();
+
+        $this->putJson('/api/update-profile', [
+            'business_name' => 'Buyer should not have a business name',
+        ])->assertUnprocessable();
+        $this->assertDatabaseHas('users', [
+            'id' => $buyer->id,
+            'business_name' => null,
+        ]);
     }
 
     public function test_buyer_checkout_saves_account_and_their_confirmation_link_is_retrievable(): void
@@ -63,6 +71,7 @@ class BuyerOnboardingTest extends TestCase
             'first_name' => 'Store',
             'last_name' => 'Owner',
             'business_name' => 'Store Owner',
+            'link' => 'buyer-checkout-test-store',
             'phone_number' => '233200000002',
             'email' => 'seller@example.com',
             'password' => Hash::make('seller-password'),
@@ -106,7 +115,7 @@ class BuyerOnboardingTest extends TestCase
             ->getJson('/api/buyer/orders')
             ->assertOk()
             ->assertJsonPath('orders.0.id', $order->id)
-            ->assertJsonPath('orders.0.confirmation_url', rtrim((string) env('FRONTEND_URL', ''), '/').'/confirm-order/'.$order->order_confirmation_token);
+            ->assertJsonPath('orders.0.confirmation_url', rtrim((string) config('app.frontend_url'), '/').'/confirm-order/'.$order->order_confirmation_token);
 
         $history->assertJsonMissingPath('orders.0.order_confirmation_token');
 

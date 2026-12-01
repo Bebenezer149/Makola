@@ -1,4 +1,4 @@
-FROM php:8.3-fpm-alpine
+FROM php:8.4-fpm-alpine
 
 # Install packages
 RUN apk add --no-cache \
@@ -13,10 +13,6 @@ RUN apk add --no-cache \
     freetype-dev \
     libxml2-dev \
     postgresql-dev
-
-# ─── FIX 1: ALIGN USER GROUPS FOR ALPINE NGINX ───────────────────
-# Add the 'nginx' user to the 'www-data' group so they can share files
-RUN usermod -aG www-data nginx || addgroup nginx www-data
 
 # Configure GD
 RUN docker-php-ext-configure gd \
@@ -66,7 +62,6 @@ RUN mkdir -p /var/www/storage/app/public \
     && chown -R www-data:www-data /var/www/storage /var/www/bootstrap/cache \
     && chmod -R 775 /var/www/storage /var/www/bootstrap/cache
 
-# ─── FIX 2: FORCE GENERATE THE SYMLINK ───────────────────────────
 RUN php artisan storage:link --force
 
 # Copy and set up entrypoint

@@ -1,4 +1,3 @@
-```sh
 #!/bin/sh
 
 set -e
@@ -63,13 +62,11 @@ echo "Updating Laravel permissions..."
 
 chown -R www-data:www-data \
     /var/www/storage \
-    /var/www/bootstrap/cache \
-    /var/www/public
+    /var/www/bootstrap/cache
 
 chmod -R 775 \
     /var/www/storage \
-    /var/www/bootstrap/cache \
-    /var/www/public
+    /var/www/bootstrap/cache
 
 
 # ============================================================
@@ -83,4 +80,3 @@ echo "Starting Supervisor..."
 
 exec /usr/bin/supervisord \
     -c /etc/supervisor/conf.d/supervisor.conf
-```

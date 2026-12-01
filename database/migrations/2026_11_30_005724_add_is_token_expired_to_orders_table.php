@@ -13,7 +13,7 @@ return new class extends Migration
     {
         Schema::table('orders', function (Blueprint $table) {
             //
-            $table->boolean("is_token_expired")->after('payment_method');
+            $table->boolean('is_token_expired')->default(false)->nullable()->after('payment_method');
         });
     }
 

@@ -29,6 +29,12 @@ class AppServiceProvider extends ServiceProvider
         RateLimiter::for('registration', fn (Request $request) => Limit::perHour(10)->by($request->ip()));
         RateLimiter::for('password-reset', fn (Request $request) => Limit::perHour(5)->by($request->ip().'|'.strtolower((string) $request->input('email'))));
         RateLimiter::for('orders', fn (Request $request) => Limit::perMinute(20)->by($request->ip()));
+        RateLimiter::for('tracking', fn (Request $request) => Limit::perMinute(60)->by($request->ip()));
+        RateLimiter::for('otp-send', fn (Request $request) => [
+            Limit::perMinutes(10, 3)->by('phone|'.(string) $request->input('phone')),
+            Limit::perHour(20)->by('ip|'.$request->ip()),
+        ]);
+        RateLimiter::for('otp-verify', fn (Request $request) => Limit::perMinute(5)->by($request->ip().'|'.(string) $request->input('phone')));
 
         // Force CORS headers for API requests.
         // This is necessary because your CORS middleware must run even when
@@ -40,7 +46,7 @@ class AppServiceProvider extends ServiceProvider
         });
 
         ResetPassword::createUrlUsing(function ($user, string $token){
-            return env("FRONTEND_URL")."/reset-password"."?token={$token}"."&email={$user->email}";
+            return config('app.frontend_url')."/reset-password"."?token={$token}"."&email=".urlencode($user->email);
         });
     }
 }

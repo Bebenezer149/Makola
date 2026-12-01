@@ -24,20 +24,20 @@ class PaymentService
 
         // Make call to generate payment link
         $feedback = Http::withHeaders([
-            'X-API-USER' => 'bluespace0fficial',
+            'X-API-USER' => config('services.moolre.api_user'),
             'Content-Type' => 'application/json',
-            'X-API-PUBKEY' => env('X-API-PUBKEY')
+            'X-API-PUBKEY' => config('services.moolre.public_key')
         ])->post(
-            'https://api.moolre.com/embed/link',
+            $this->moolreUrl('/embed/link'),
             [
                 'type' => 1,
                 'amount' => $amount,
                 'currency' => 'GHS',
-                'accountnumber' => env('ACCOUNTNUMBER'),
-                'email' => env('MOOLRE_EMAIL'),
+                'accountnumber' => config('services.moolre.account_number'),
+                'email' => config('services.moolre.email'),
                 'externalref' => $reference,
-                'callback' => 'https://makola-pzk5.onrender.com/api/moolre/callback',
-                'redirect' => env('FRONTEND_URL') . '/success',
+                'callback' => config('services.moolre.callback_url'),
+                'redirect' => config('app.frontend_url') . '/success',
                 'reusable' => '0',
             ]
         );
@@ -72,15 +72,7 @@ class PaymentService
     public function checkStatus(string $reference)
     {
 
-        $feedback = Http::withHeaders([
-            'X-API-USER' => 'bluespace0fficial',
-            'Content-Type' => 'application/json',
-        ])->post('https://sandbox.moolre.com/open/transact/status', [
-            'type' => 1,
-            'idtype' => 1,
-            'id' => $reference,
-            "accountnumber" => env('ACCOUNTNUMBER')
-        ]);
+        $feedback = $this->transactionStatus($reference);
 
         if (!$feedback->successful()) {
             return response()->json([
@@ -116,7 +108,7 @@ class PaymentService
             ]);
         }
 
-        if (in_array($status, [3, '3'], true)) {
+        if ($this->isFailedStatus($status)) {
             $this->markPaymentFailed($payment);
             $payment->refresh();
 
@@ -176,7 +168,8 @@ class PaymentService
         try {
             MoolreService::sendMessage(
                 $order->vendor->phone_number,
-                "An Order has been placed with payment made by " . $order->customer_name . ". Kindly review it here " . env('FRONTEND_URL') . "/login"
+                "Payment received for order #" . $order->id . " from " . $order->customer_name
+                    . ". Kindly review it here " . config('app.frontend_url') . "/login"
             );
         } catch (ConnectionException $exception) {
             Log::warning('Paid order seller notification failed.', [
@@ -208,14 +201,14 @@ class PaymentService
     public function verifyName(string $receiver, string $channel)
     {
         $response = Http::withHeaders([
-            'X-API-USER' => "bluespace0fficial",
-            'X-API-PUBKEY' => env('X-API-PUBKEY')
-        ])->post("https://api.moolre.com/open/transact/validate", [
+            'X-API-USER' => config('services.moolre.api_user'),
+            'X-API-PUBKEY' => config('services.moolre.public_key')
+        ])->post($this->moolreUrl('/open/transact/validate'), [
             'type' => "1",
             "receiver" => $receiver,
             "channel" => $channel,
             "currency" => "GHS",
-            "accountnumber" => env('ACCOUNTNUMBER')
+            "accountnumber" => config('services.moolre.account_number')
         ]);
 
         if (!$response->successful()) {
@@ -239,29 +232,57 @@ class PaymentService
         string $reference,
     ): Response {
         return Http::withHeaders([
-            'X-API-USER' => "bluespace0fficial",
-            'X-API-KEY' => env('PRIVATE')
-        ])->post("https://api.moolre.com/open/transact/transfer", [
+            'X-API-USER' => config('services.moolre.api_user'),
+            'X-API-KEY' => config('services.moolre.private_key')
+        ])->post($this->moolreUrl('/open/transact/transfer'), [
             'type' => "1",
             "receiver" => $receiver,
             'amount' => $amount,
             "channel" => $channel,
             'externalref' => $reference,
             "currency" => "GHS",
-            "accountnumber" => env('ACCOUNTNUMBER'),
+            "accountnumber" => config('services.moolre.account_number'),
             "status" => "success"
         ]);
     }
 
     public function checkTransferStatus(string $reference): Response
     {
+        return $this->transactionStatus($reference);
+    }
+
+    /**
+     * Ask Moolre for the authoritative status of a transaction by our external reference.
+     * Payload `data.txstatus`: 0 = pending, 1 = succeeded, 2 = failed. An unknown
+     * reference comes back as code SS07 with no txstatus, which callers treat as pending.
+     */
+    public function transactionStatus(string $reference): Response
+    {
+        // X-API-KEY accepts either key (transfer status docs); X-API-PUBKEY is what the
+        // payment status docs name. Sending both covers collections and payouts.
         return Http::withHeaders([
-            'X-API-USER' => 'bluespace0fficial',
-        ])->post('https://sandbox.moolre.com/open/transact/status', [
+            'X-API-USER' => config('services.moolre.api_user'),
+            'X-API-KEY' => config('services.moolre.private_key') ?: config('services.moolre.public_key'),
+            'X-API-PUBKEY' => config('services.moolre.public_key'),
+            'Content-Type' => 'application/json',
+        ])->post($this->moolreUrl('/open/transact/status'), [
             'type' => 1,
             'idtype' => 1,
             'id' => $reference,
-            'accountnumber' => env('ACCOUNTNUMBER'),
+            'accountnumber' => config('services.moolre.account_number'),
         ]);
+    }
+
+    /**
+     * Moolre documents 2 as failed; 3 is kept for backwards compatibility.
+     */
+    public function isFailedStatus(mixed $txstatus): bool
+    {
+        return in_array((string) $txstatus, ['2', '3'], true);
+    }
+
+    private function moolreUrl(string $path): string
+    {
+        return rtrim(config('services.moolre.api_url'), '/') . $path;
     }
 }
