@@ -12,7 +12,10 @@ use App\Http\Controllers\PayoutController;
 use App\Http\Controllers\PaystackController;
 use App\Http\Controllers\ProductController;
 use App\Http\Controllers\ResetPasswordController;
+use App\Http\Controllers\SharedCartController;
 use App\Http\Controllers\StoreInsightsController;
+use App\Http\Controllers\StoreReportController;
+use App\Http\Controllers\StoreReviewController;
 use App\Http\Controllers\StoreTrackingController;
 use App\Http\Controllers\TransactionsController;
 use App\Http\Controllers\WhatsAppController;
@@ -117,3 +120,15 @@ Route::post('/verify-transaction', [OrderController::class, 'verifyTransactionTo
 
 Route::post('/track', [StoreTrackingController::class, 'track'])->middleware('throttle:tracking');
 Route::get('/store-insights', [StoreInsightsController::class, 'show'])->middleware(['auth:sanctum', 'role:SELLER']);
+Route::post('/store-reports', [StoreReportController::class, 'store'])->middleware('throttle:reports');
+
+// ----------------- Buy for me (shared carts) ----------------------------
+
+Route::post('/shared-carts', [SharedCartController::class, 'store'])->middleware('throttle:orders');
+Route::get('/shared-carts/{token}', [SharedCartController::class, 'show'])->middleware('throttle:orders');
+Route::post('/shared-carts/{token}/checkout', [SharedCartController::class, 'checkout'])->middleware('throttle:orders');
+
+// ----------------- Seller ratings ----------------------------
+
+Route::post('/reviews', [StoreReviewController::class, 'store'])->middleware('throttle:reports');
+Route::get('/stores/{store}/reviews', [StoreReviewController::class, 'index']);

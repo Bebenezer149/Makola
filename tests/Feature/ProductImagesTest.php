@@ -11,6 +11,31 @@ class ProductImagesTest extends TestCase
 {
     use RefreshDatabase;
 
+    public function test_invalid_product_status_is_rejected(): void
+    {
+        $vendor = User::create([
+            'first_name' => 'Product',
+            'last_name' => 'Vendor',
+            'link' => 'product-vendor',
+            'business_name' => 'Product Vendor',
+            'phone_number' => '233200000001',
+            'email' => 'product-vendor@example.com',
+            'password' => Hash::make('password'),
+        ]);
+
+        $this->actingAs($vendor, 'sanctum')
+            ->postJson('/api/create-product', [
+                'product_name' => 'Test product',
+                'description' => 'Product description',
+                'price' => 12,
+                'quantity' => 4,
+                'img' => 'https://images.example.com/product-main.jpg',
+                'status' => 'INVALID',
+            ])
+            ->assertUnprocessable()
+            ->assertJsonValidationErrors(['status']);
+    }
+
     public function test_product_images_are_created_returned_and_removed_on_update(): void
     {
         $vendor = User::create([

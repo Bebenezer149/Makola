@@ -6,6 +6,7 @@ use App\Models\Product;
 use App\Models\User;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\DB;
+use Illuminate\Validation\Rule;
 
 class ProductController extends Controller
 {
@@ -20,7 +21,7 @@ class ProductController extends Controller
             'images' => ['nullable', 'array', 'max:6'],
             'images.*' => ['required', 'url', 'max:2048'],
             'category' => ['nullable', 'string', 'max:255'],
-            'status' => ['nullable', 'string'],
+            'status' => ['nullable', Rule::in(['AVAILABLE', 'OUT_OF_STOCK'])],
         ]);
 
         $validated['status'] = (int) ($validated['quantity'] ?? 0) === 0 ? 'OUT_OF_STOCK' : 'AVAILABLE';
@@ -49,7 +50,7 @@ class ProductController extends Controller
         ], 201);
     }
 
-    public function fetchProducts(Request $request)
+    public function fetchProducts()
     {
         $foundProducts = Product::with('product_image')
             ->where('vendor_id', auth()->id())
@@ -96,13 +97,11 @@ class ProductController extends Controller
             'img' => ['sometimes', 'nullable', 'url', 'max:2048'],
             'images' => ['nullable', 'array', 'max:6'],
             'images.*' => ['required', 'url', 'max:2048'],
-            'status' => ['sometimes', 'string'],
+            'status' => ['sometimes', Rule::in(['AVAILABLE', 'OUT_OF_STOCK'])],
         ]);
 
         if (array_key_exists('quantity', $validated)) {
             $validated['status'] = (int) $validated['quantity'] === 0 ? 'OUT_OF_STOCK' : 'AVAILABLE';
-        } elseif (isset($validated['status'])) {
-            $validated['status'] = $this->normalizeProductStatus($validated['status']);
         }
 
         $hasImages = $request->boolean('images_present') || array_key_exists('images', $validated);
@@ -170,17 +169,7 @@ class ProductController extends Controller
             'email' => $vendor->email,
             'profile_picture' => $vendor->profile_picture,
             'banner' => $vendor->banner,
+            'rating' => \App\Models\StoreReview::summaryFor($vendor->id),
         ]);
-    }
-
-    private function normalizeProductStatus(string $status): string
-    {
-        $normalized = strtoupper(str_replace([' ', '-'], '_', trim($status)));
-
-        return match ($normalized) {
-            'AVAILABLE' => 'AVAILABLE',
-            'OUT_OF_STOCK' => 'OUT_OF_STOCK',
-            default => 'AVAILABLE',
-        };
     }
 }

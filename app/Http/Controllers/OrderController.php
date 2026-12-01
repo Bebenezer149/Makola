@@ -7,14 +7,14 @@ use App\Models\Order;
 use App\Models\OrderItem;
 use App\Models\Payment;
 use App\Models\Product;
+use App\Models\StoreReview;
 use App\Models\User;
 use App\Services\MoolreService;
-use App\Services\PaymentService;
+use App\Services\OrderPlacement;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\Cache;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Validation\ValidationException;
-use Str;
 
 class OrderController extends Controller
 {
@@ -38,116 +38,9 @@ class OrderController extends Controller
             'items.*.quantity' => 'required|integer|min:1',
         ]);
 
-        $order = DB::transaction(function () use ($validated, $buyer) {
-            // Collect the array into requested quantities and sum each item
-            $requestedQuantities = collect($validated['items'])
-                ->groupBy('product_id')
-                ->map(fn($items) => $items->sum('quantity'));
+        [$response] = app(OrderPlacement::class)->placeAndPay($validated, $validated['items'], $buyer);
 
-            $products = Product::whereIn('id', $requestedQuantities->keys())
-                ->lockForUpdate()
-                ->get()
-                ->keyBy('id');
-
-            if ($products->count() !== $requestedQuantities->count()) {
-                throw ValidationException::withMessages(['items' => 'One or more products are no longer available.']);
-            }
-
-            if ($products->pluck('vendor_id')->unique()->count() !== 1) {
-                throw ValidationException::withMessages(['items' => 'An order can contain products from only one store.']);
-            }
-
-            foreach ($requestedQuantities as $productId => $quantity) {
-                if ($products[$productId]->quantity < $quantity) {
-                    throw ValidationException::withMessages(['items' => "Insufficient stock for {$products[$productId]->product_name}."]);
-                }
-            }
-
-            $order = Order::create([
-                'vendor_id' => $products->first()->vendor_id,
-                'buyer_id' => $buyer?->id,
-                'customer_name' => $validated['customer_name'],
-                'phone_number' => $validated['phone_number'],
-                'delivery_to' => $validated['delivery_to'],
-                'additional_notes' => $validated['additional_notes'] ?? '',
-                'payment_method' => $validated['payment_method'],
-                'status' => 'PENDING',
-                'total_amount' => 0,
-            ]);
-
-            $total = 0;
-            foreach ($requestedQuantities as $productId => $quantity) {
-                $product = $products[$productId];
-                $subtotal = round((float) $product->price * $quantity, 2);
-                $remainingQuantity = $product->quantity - $quantity;
-
-                OrderItem::create([
-                    'product_id' => $product->id,
-                    'order_id' => $order->id,
-                    'unit_price' => $product->price,
-                    'quantity' => $quantity,
-                    'subtotal' => $subtotal,
-                ]);
-
-                $product->update([
-                    'quantity' => $remainingQuantity,
-                    'status' => $remainingQuantity === 0 ? 'OUT_OF_STOCK' : 'AVAILABLE',
-                ]);
-                $total += $subtotal;
-            }
-
-
-
-
-            $token = Str::random(32);
-            $subtotal = round($total, 2);
-            $commission = min(round($subtotal * 0.02, 2), 5.00);
-            $order->update([
-                'subtotal_amount' => $subtotal,
-                'commission_amount' => $commission,
-                'total_amount' => round($subtotal + $commission, 2),
-                'order_confirmation_token' => $token,
-            ]);
-
-            return $order;
-        }, 3);
-
-        if ($order->payment_method === 'MOMO') {
-            $paymentResponse = app(PaymentService::class)->createPayment($order);
-
-            if ($paymentResponse->getStatusCode() >= 400) {
-                $this->releaseOrderReservation($order->id);
-
-                return response()->json([
-                    'message' => 'Could not start payment for this order.',
-                    'payment_data' => $paymentResponse->getData(true),
-                ], $paymentResponse->getStatusCode());
-            }
-
-            return response()->json([
-                'message' => 'Order created. Complete payment to submit it to the seller.',
-                'order' => $order,
-                'payment_data' => $paymentResponse,
-            ], 201);
-        }
-
-        $cashToken = (string) random_int(100000, 999999);
-        $payment = Payment::create([
-                'order_id' => $order->id,
-                'vendor_id' => $order->vendor_id,
-                'amount' => $order->total_amount,
-                'reference' => 'BS-'.Str::random(6),
-                'payment_method' => 'CASH',
-                'payment_status' => 'PENDING',
-        ]);
-        Cache::put('confirmation_token_'.$order->id, $cashToken, now()->addDay());
-
-        return response()->json([
-            'message' => 'Cash token stored',
-            'token' => $cashToken,
-            'payment' => $payment,
-            'order' => $order,
-        ]);
+        return $response;
     }
 
     public function createBuyerOrder(Request $request)
@@ -426,37 +319,6 @@ class OrderController extends Controller
         ]);
     }
 
-    private function releaseOrderReservation(int $orderId): void
-    {
-        DB::transaction(function () use ($orderId) {
-            $order = Order::whereKey($orderId)->lockForUpdate()->firstOrFail();
-
-            if ($order->status !== 'PENDING' || $order->payments()->where('payment_status', 'PAID')->exists()) {
-                return;
-            }
-
-            $items = OrderItem::where('order_id', $order->id)
-                ->lockForUpdate()
-                ->get();
-
-            foreach ($items as $item) {
-                $product = Product::whereKey($item->product_id)
-                    ->lockForUpdate()
-                    ->first();
-
-                if ($product) {
-                    $remainingQuantity = $product->quantity + $item->quantity;
-                    $product->update([
-                        'quantity' => $remainingQuantity,
-                        'status' => $remainingQuantity > 0 ? 'AVAILABLE' : 'OUT_OF_STOCK',
-                    ]);
-                }
-            }
-
-            $order->update(['status' => 'CANCELLED']);
-        });
-    }
-
     public function getByToken(Request $request)
     {
         $token = $request->query('token');
@@ -466,8 +328,14 @@ class OrderController extends Controller
             : null;
 
         if ($order) {
+            $review = StoreReview::where('order_id', $order->id)->first(['rating', 'comment', 'updated_at']);
+
+            $store = User::find($order->vendor_id, ['business_name', 'link']);
+
             return response()->json([
-                'order' => $order
+                'order' => $order,
+                'review' => $review,
+                'store' => $store ? ['name' => $store->business_name, 'link' => $store->link] : null,
             ]);
         }
         return response()->json([

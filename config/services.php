@@ -56,6 +56,10 @@ return [
     'senderid'=>env('MOOLRE_SENDER_ID', 'BlueSpace'),
     'callback_url'=>env('MOOLRE_CALLBACK_URL', 'https://makola-pzk5.onrender.com/api/moolre/callback'),
    ],
+   'support'=>[
+    // Inbox for storefront "Contact support" and "Report abuse" messages.
+    'email'=>env('SUPPORT_EMAIL'),
+   ],
    'paystack'=>[
     'api_secret'=>env('PAYSTACK_TEST_SECRET_KEY'),
     'api_url'=>env('PAYSTACK_URL')

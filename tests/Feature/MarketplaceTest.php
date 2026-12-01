@@ -30,7 +30,7 @@ class MarketplaceTest extends TestCase
             ->assertJsonPath('data.0.available_products', 1);
 
         $this->assertSame(
-            ['available_products', 'banner', 'business_name', 'id', 'link', 'profile_picture'],
+            ['available_products', 'banner', 'business_name', 'id', 'link', 'profile_picture', 'rating_average', 'rating_count'],
             collect($response->json('data.0'))->keys()->sort()->values()->all()
         );
     }

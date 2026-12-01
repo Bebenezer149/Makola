@@ -8,6 +8,7 @@ use App\Models\OrderItem;
 use App\Models\Payment;
 use App\Models\Product;
 use App\Models\StoreEvent;
+use App\Models\StoreReview;
 use App\Models\User;
 use Illuminate\Database\Seeder;
 use Illuminate\Support\Facades\Hash;
@@ -161,6 +162,12 @@ class LocalDemoSeeder extends Seeder
         $customers = ['Akosua Owusu', 'Yaw Darko', 'Abena Ofori', 'Kwame Asare', 'Adwoa Mensah', 'Kojo Antwi', 'Esi Quaye', 'Kofi Annan Jr', 'Ama Serwaa', 'Nana Yeboah'];
         $places = ['Osu, Accra', 'Adum, Kumasi', 'Spintex, Accra', 'Madina, Accra', 'Tema Comm. 25', 'Kasoa', 'Takoradi Market Circle'];
         $statuses = ['PENDING', 'PENDING', 'CONFIRMED', 'CONFIRMED', 'DELIVERED', 'DELIVERED', 'DELIVERED', 'CANCELLED'];
+        $reviews = [
+            [5, 'Beautiful quality and it arrived the next day. Will buy again!'],
+            [4, 'Good product, delivery took a little longer than expected.'],
+            [5, null],
+            [3, 'Item was fine but the seller was slow to reply on WhatsApp.'],
+        ];
         mt_srand(77);
 
         for ($i = 1; $i <= 16; $i++) {
@@ -203,6 +210,17 @@ class LocalDemoSeeder extends Seeder
                 'amount' => $subtotal + $commission,
                 'payment_status' => 'PAID',
             ]);
+
+            // Most delivered orders leave a rating; one is left unrated to test the rating form.
+            if ($order->status === 'DELIVERED' && $i % 5 !== 0) {
+                $review = $reviews[$i % count($reviews)];
+                StoreReview::updateOrCreate(['order_id' => $order->id], [
+                    'vendor_id' => $vendor->id,
+                    'rating' => $review[0],
+                    'comment' => $review[1],
+                    'reviewer_name' => StoreReview::displayName($order->customer_name),
+                ]);
+            }
         }
     }
 
