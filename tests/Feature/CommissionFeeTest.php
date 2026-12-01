@@ -19,6 +19,7 @@ class CommissionFeeTest extends TestCase
     {
         Http::fake([
             '*/open/transact/status' => Http::response(['data' => ['txstatus' => 1]], 200),
+            '*/embed/link' => Http::response(['data' => ['authorization_url' => 'https://moolre.example/pay']], 200),
             '*' => Http::response(['data' => []], 200),
         ]);
 
@@ -121,6 +122,7 @@ class CommissionFeeTest extends TestCase
             'phone_number' => '233200000001',
             'email' => 'commission-vendor@example.com',
             'password' => Hash::make('password'),
+            'role' => 'SELLER',
         ]);
     }
 
@@ -140,10 +142,10 @@ class CommissionFeeTest extends TestCase
 
     public function test_checkout_note_is_optional(): void
     {
-        Http::fake(['*' => Http::response(['data' => []], 200)]);
+        Http::fake(['*' => Http::response(['data' => ['authorization_url' => 'https://moolre.example/pay']], 200)]);
         $product = $this->createProduct($this->createVendor(), 50);
 
-        $this->postJson('/api/create-order', [
+        $this->actingAs($this->createBuyer(), 'sanctum')->postJson('/api/create-order', [
             'customer_name' => 'Buyer',
             'phone_number' => '0240000002',
             'delivery_to' => 'Accra',
@@ -156,7 +158,7 @@ class CommissionFeeTest extends TestCase
 
     private function placeOrder(Product $product): Order
     {
-        $response = $this->postJson('/api/create-order', [
+        $response = $this->actingAs($this->createBuyer(), 'sanctum')->postJson('/api/create-order', [
             'customer_name' => 'Buyer',
             'phone_number' => '233200000002',
             'delivery_to' => 'Accra',
@@ -169,5 +171,19 @@ class CommissionFeeTest extends TestCase
         $response->assertCreated();
 
         return Order::findOrFail($response->json('order.id'));
+    }
+
+    private function createBuyer(): User
+    {
+        static $counter = 0;
+        $counter++;
+
+        return User::create([
+            'first_name' => 'Checkout',
+            'last_name' => 'Buyer',
+            'phone_number' => '23320000009'.(string) $counter,
+            'password' => Hash::make('buyer-password'),
+            'role' => 'BUYER',
+        ]);
     }
 }

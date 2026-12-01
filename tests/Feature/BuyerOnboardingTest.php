@@ -8,6 +8,7 @@ use App\Models\Product;
 use App\Models\User;
 use Illuminate\Foundation\Testing\RefreshDatabase;
 use Illuminate\Support\Facades\Hash;
+use Illuminate\Support\Facades\Http;
 use Tests\TestCase;
 
 class BuyerOnboardingTest extends TestCase
@@ -60,6 +61,10 @@ class BuyerOnboardingTest extends TestCase
 
     public function test_buyer_checkout_saves_account_and_their_confirmation_link_is_retrievable(): void
     {
+        Http::fake([
+            '*/embed/link' => Http::response(['data' => ['authorization_url' => 'https://moolre.example/pay']], 200),
+        ]);
+
         $buyer = User::create([
             'first_name' => 'Jamie',
             'last_name' => 'Buyer',
@@ -76,6 +81,7 @@ class BuyerOnboardingTest extends TestCase
             'email' => 'seller@example.com',
             'password' => Hash::make('seller-password'),
             'role' => 'SELLER',
+            'id_verified' => true,
         ]);
         $product = Product::create([
             'vendor_id' => $seller->id,
@@ -98,7 +104,7 @@ class BuyerOnboardingTest extends TestCase
                 'items' => [
                     ['product_id' => $product->id, 'quantity' => 1],
                 ],
-            ])->assertOk();
+            ])->assertCreated();
 
         $order = Order::findOrFail($checkout->json('order.id'));
         $order->update(['status' => 'CONFIRMED']);

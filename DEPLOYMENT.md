@@ -53,6 +53,7 @@ The scripts are safe to re-run and add their corresponding Laravel migration nam
 - `2026_12_01_000001_create_store_reports_table` — support requests and abuse reports from storefronts.
 - `2026_12_01_000002_create_shared_carts_table` — "Buy for me" shared carts.
 - `2026_12_01_000003_create_store_reviews_table` — verified buyer ratings of sellers.
+- `2026_12_01_000003_add_cod_checkout_and_debt_tracking` — Pay on Delivery handoff codes, seller debt reservations, and payment audit transactions.
 
 The scripts cover commission totals, storefront analytics, order token expiry, payment methods, user roles, and buyer-account linkage. Existing payment rows are backfilled to `MOMO` before the payment-method constraint is applied.
 

@@ -110,6 +110,7 @@ class StoreInsightsTest extends TestCase
         return User::create([
             'first_name' => 'Insight', 'last_name' => 'Seller', 'business_name' => 'Insight Store', 'link' => 'insights-store',
             'phone_number' => '0240000001', 'email' => 'insights@example.com', 'password' => Hash::make('password'),
+            'role' => 'SELLER',
         ]);
     }
 

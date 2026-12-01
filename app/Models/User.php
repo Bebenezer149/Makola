@@ -30,6 +30,11 @@ class User extends Authenticatable
         'phone_number',
         'role',
         'is_verified',
+        'id_verified',
+        'cod_enabled',
+        'cod_debt_balance',
+        'cod_reserved_commission',
+        'cod_debt_payment_reserved',
         'link',
         'email',
         'password',
@@ -55,6 +60,11 @@ class User extends Authenticatable
         return [
             'email_verified_at' => 'datetime',
             'password' => 'hashed',
+            'id_verified' => 'boolean',
+            'cod_enabled' => 'boolean',
+            'cod_debt_balance' => 'decimal:2',
+            'cod_reserved_commission' => 'decimal:2',
+            'cod_debt_payment_reserved' => 'decimal:2',
         ];
     }
 
@@ -82,6 +92,11 @@ class User extends Authenticatable
 
     public function payouts(){
         return $this->hasMany(Payout::class, 'vendor_id');
+    }
+
+    public function codDebtTransactions()
+    {
+        return $this->hasMany(CodDebtTransaction::class, 'vendor_id');
     }
     
 }

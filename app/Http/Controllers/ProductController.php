@@ -160,6 +160,7 @@ class ProductController extends Controller
         $foundProduct = Product::with('product_image')
             ->where('vendor_id', $vendor->id)
             ->get();
+        $codEligible = app(\App\Services\CodDebtService::class)->isEligible($vendor);
 
         return response()->json([
             'message' => 'products retrieved successfully',
@@ -170,6 +171,10 @@ class ProductController extends Controller
             'profile_picture' => $vendor->profile_picture,
             'banner' => $vendor->banner,
             'rating' => \App\Models\StoreReview::summaryFor($vendor->id),
+            'cod_available' => $codEligible
+                && (float) $vendor->cod_debt_balance > -\App\Services\CodDebtService::DEBT_CAP
+                && (float) $vendor->cod_debt_balance - (float) $vendor->cod_reserved_commission
+                    > -\App\Services\CodDebtService::DEBT_CAP,
         ]);
     }
 }

@@ -79,7 +79,7 @@ class SharedCartController extends Controller
 
     /**
      * Public view for the payer. Prices and stock are always current; the requester's
-     * phone number is never exposed.
+     * phone number is never exposed. Checkout itself requires a signed-in buyer.
      */
     public function show(string $token)
     {
@@ -142,13 +142,13 @@ class SharedCartController extends Controller
         // One checkout per cart at a time, so two people paying at once can't create two orders.
         // A cache lock (not a DB transaction) avoids holding stock row locks during the Moolre call.
         try {
-            return Cache::lock('shared-cart-checkout:'.$token, 30)->block(5, fn () => $this->placeSharedOrder($token, $validated, $placement));
+            return Cache::lock('shared-cart-checkout:'.$token, 30)->block(5, fn () => $this->placeSharedOrder($token, $validated, $placement, $request->user()));
         } catch (LockTimeoutException) {
             return response()->json(['message' => 'This order is already being paid for. Please try again in a moment.'], 409);
         }
     }
 
-    private function placeSharedOrder(string $token, array $validated, OrderPlacement $placement)
+    private function placeSharedOrder(string $token, array $validated, OrderPlacement $placement, User $buyer)
     {
         $cart = SharedCart::where('token', $token)->first();
         if (! $cart) {
@@ -189,7 +189,7 @@ class SharedCartController extends Controller
             'phone_number' => $cart->phone_number,
             'delivery_to' => $cart->delivery_to,
             'additional_notes' => $note,
-        ], $cart->items);
+        ], $cart->items, $buyer);
 
         if ($order) {
             $cart->update(['order_id' => $order->id, 'payer_name' => $payer !== '' ? $payer : null]);

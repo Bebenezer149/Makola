@@ -21,6 +21,7 @@ class ProductImagesTest extends TestCase
             'phone_number' => '233200000001',
             'email' => 'product-vendor@example.com',
             'password' => Hash::make('password'),
+            'role' => 'SELLER',
         ]);
 
         $this->actingAs($vendor, 'sanctum')
@@ -46,6 +47,7 @@ class ProductImagesTest extends TestCase
             'phone_number' => '233200000001',
             'email' => 'product-vendor@example.com',
             'password' => Hash::make('password'),
+            'role' => 'SELLER',
         ]);
         $this->actingAs($vendor, 'sanctum');
 

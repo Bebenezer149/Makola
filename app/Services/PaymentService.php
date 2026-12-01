@@ -5,8 +5,10 @@ namespace App\Services;
 use App\Models\Order;
 use App\Models\Payment;
 use App\Models\Payout;
+use App\Models\User;
 use Illuminate\Http\Client\ConnectionException;
 use Illuminate\Support\Facades\DB;
+use Illuminate\Support\Facades\Crypt;
 use Illuminate\Support\Facades\Http;
 use Illuminate\Support\Facades\Log;
 use Illuminate\Http\Client\Response;
@@ -14,41 +16,46 @@ use Illuminate\Support\Str;
 
 class PaymentService
 {
-    public function createPayment(Order $order)
+    public function createPayment(
+        Order $order,
+        ?float $amountOverride = null,
+        string $paymentPurpose = 'ORDER_TOTAL',
+        ?string $redirect = null,
+    )
     {
-        $amount = $order->total_amount;
+        $amount = $amountOverride ?? (float) $order->total_amount;
 
         // Generate reference
         $reference = "BS-{$order->id}-" . strtoupper(Str::random(6));
 
+        try {
+            $feedback = $this->requestCollection(
+                $amount,
+                $reference,
+                $redirect ?? rtrim((string) config('app.frontend_url'), '/').'/success',
+            );
+        } catch (ConnectionException $exception) {
+            Log::warning('Moolre order payment link request failed.', [
+                'order_id' => $order->id,
+                'payment_purpose' => $paymentPurpose,
+                'exception' => $exception->getMessage(),
+            ]);
 
-        // Make call to generate payment link
-        $feedback = Http::withHeaders([
-            'X-API-USER' => config('services.moolre.api_user'),
-            'Content-Type' => 'application/json',
-            'X-API-PUBKEY' => config('services.moolre.public_key')
-        ])->post(
-            $this->moolreUrl('/embed/link'),
-            [
-                'type' => 1,
-                'amount' => $amount,
-                'currency' => 'GHS',
-                'accountnumber' => config('services.moolre.account_number'),
-                'email' => config('services.moolre.email'),
-                'externalref' => $reference,
-                'callback' => config('services.moolre.callback_url'),
-                'redirect' => config('app.frontend_url') . '/success',
-                'reusable' => '0',
-            ]
-        );
+            return response()->json(['message' => 'Could not start the payment.'], 502);
+        }
 
-        // If call is success create payment in DB and return response
         if ($feedback->successful()) {
+            $authorizationUrl = $feedback->json('data.authorization_url');
+            if (! is_string($authorizationUrl) || $authorizationUrl === '') {
+                return response()->json(['message' => 'Moolre did not return a payment link.'], 502);
+            }
+
             $payment = Payment::create([
                 'order_id' => $order->id,
                 'vendor_id' => $order->vendor_id,
                 'amount' => $amount,
-                'payment_method' => $order->payment_method,
+                'payment_method' => 'MOMO',
+                'payment_purpose' => $paymentPurpose,
                 "reference" => $reference,
                 "payment_status" => "PENDING"
             ]);
@@ -65,6 +72,84 @@ class PaymentService
                 'message' => "Something went wrong"
             ], 502);
         }
+    }
+
+    public function createCodDebtPayment(User $seller)
+    {
+        $amount = round(abs((float) $seller->cod_debt_balance), 2);
+        if ($amount <= 0) {
+            return response()->json(['message' => 'There is no COD commission debt to pay.'], 422);
+        }
+
+        try {
+            $payment = DB::transaction(function () use ($seller, $amount) {
+                app(CodDebtService::class)->reserveDebtPayment($seller, $amount);
+
+                return Payment::create([
+                    'order_id' => null,
+                    'vendor_id' => $seller->id,
+                    'amount' => $amount,
+                    'payment_method' => 'MOMO',
+                    'payment_purpose' => 'COD_DEBT_PAYMENT',
+                    'reference' => 'BS-DEBT-'.strtoupper(Str::random(12)),
+                    'payment_status' => 'PENDING',
+                ]);
+            });
+        } catch (\RuntimeException $exception) {
+            return response()->json(['message' => $exception->getMessage()], 409);
+        }
+
+        $reference = $payment->reference;
+
+        try {
+            $feedback = $this->requestCollection(
+                $amount,
+                $reference,
+                rtrim((string) config('app.frontend_url'), '/').'/dashboard?debt-payment=success',
+            );
+        } catch (ConnectionException $exception) {
+            $this->markPaymentFailed($payment);
+            Log::warning('Moolre COD debt payment link request failed.', [
+                'payment_id' => $payment->id,
+                'reference' => $reference,
+                'exception' => $exception->getMessage(),
+            ]);
+
+            return response()->json(['message' => 'Could not start the debt payment.'], 502);
+        }
+
+        $authorizationUrl = $feedback->successful() ? $feedback->json('data.authorization_url') : null;
+        if (! $feedback->successful() || ! is_string($authorizationUrl) || $authorizationUrl === '') {
+            $this->markPaymentFailed($payment);
+            return response()->json(['message' => 'Could not start the debt payment.'], 502);
+        }
+
+        return response()->json([
+            'message' => 'Complete the Mobile Money payment to clear COD commission debt.',
+            'payment' => $payment,
+            'moolre_status' => $feedback->status(),
+            'moolre_response' => $feedback->json(),
+            'reference' => $reference,
+        ]);
+    }
+
+    private function requestCollection(float $amount, string $reference, string $redirect): Response
+    {
+        return Http::withHeaders([
+            'X-API-USER' => config('services.moolre.api_user'),
+            'Content-Type' => 'application/json',
+            'X-API-PUBKEY' => config('services.moolre.public_key'),
+        ])->post($this->moolreUrl('/embed/link'), [
+            'type' => 1,
+            'amount' => number_format($amount, 2, '.', ''),
+            'currency' => 'GHS',
+            'accountnumber' => config('services.moolre.account_number'),
+            'email' => config('services.moolre.email'),
+            'externalref' => $reference,
+            'callback' => config('services.moolre.callback_url'),
+            'redirect' => $redirect,
+            'reusable' => '0',
+        ]);
     }
 
     // ------ Checking Status and updating payments and order
@@ -90,6 +175,15 @@ class PaymentService
         }
 
         if (in_array($status, [1, '1'], true)) {
+            if ($payment->payment_purpose === 'COD_DEBT_PAYMENT') {
+                $this->markPaymentPaid($payment);
+
+                return response()->json([
+                    'message' => 'COD commission debt payment confirmed.',
+                    'payment_status' => 'PAID',
+                ]);
+            }
+
             $order = Order::find($payment->order_id);
 
             if (!$order) {
@@ -147,16 +241,29 @@ class PaymentService
                 return null;
             }
 
-            $order = Order::whereKey($lockedPayment->order_id)
-                ->lockForUpdate()
-                ->firstOrFail();
-            $alreadyPaid = $order->payments()
+            $order = $lockedPayment->order_id === null
+                ? null
+                : Order::whereKey($lockedPayment->order_id)->lockForUpdate()->firstOrFail();
+            $alreadyPaid = $order?->payments()
                 ->where('payment_status', 'PAID')
-                ->exists();
+                ->exists() ?? false;
 
             $lockedPayment->update(['payment_status' => 'PAID']);
 
-            return $alreadyPaid ? null : $order->id;
+            if ($lockedPayment->payment_purpose === 'COD_DEBT_PAYMENT') {
+                app(CodDebtService::class)->settleDebtPayment($lockedPayment->id);
+                return null;
+            }
+
+            if (! $order || $alreadyPaid) {
+                return null;
+            }
+
+            if ($lockedPayment->payment_purpose === 'COD_SERVICE_FEE') {
+                $order->update(['handoff_code_expires_at' => now()->addDay()]);
+            }
+
+            return $order->id;
         });
 
         if ($orderId === null) {
@@ -164,6 +271,28 @@ class PaymentService
         }
 
         $order = Order::with('vendor')->findOrFail($orderId);
+
+        if ($order->payment_method === 'CASH') {
+            $code = Crypt::decryptString($order->handoff_code_encrypted);
+            $message = 'Your Pay on Delivery code for order #'.$order->id.' is '.$code
+                .'. It expires in 24 hours. Share it with the seller only when your order arrives.';
+
+            try {
+                $sms = MoolreService::sendMessage($order->phone_number, $message);
+            } catch (ConnectionException $exception) {
+                Log::warning('COD handoff code SMS could not be sent.', ['order_id' => $order->id]);
+                $sms = null;
+            }
+
+            if ($sms instanceof Response && $sms->successful()) {
+                $order->update(['handoff_code_sms_sent_at' => now()]);
+            } elseif ($sms !== null) {
+                Log::warning('COD handoff code SMS could not be sent.', [
+                    'order_id' => $order->id,
+                    'http_status' => $sms instanceof Response ? $sms->status() : null,
+                ]);
+            }
+        }
 
         try {
             MoolreService::sendMessage(
@@ -193,6 +322,11 @@ class PaymentService
             }
 
             $lockedPayment->update(['payment_status' => 'FAILED']);
+            if ($lockedPayment->payment_purpose === 'COD_DEBT_PAYMENT') {
+                app(CodDebtService::class)->releaseDebtPaymentReservation($lockedPayment->id);
+            } elseif ($lockedPayment->order_id !== null) {
+                app(OrderPlacement::class)->releaseReservation($lockedPayment->order_id);
+            }
 
             return true;
         });

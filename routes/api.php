@@ -34,6 +34,7 @@ Route::post('/buyer/login', [AuthController::class, 'loginBuyer'])->middleware('
 Route::middleware(['auth:sanctum', 'role:BUYER'])->prefix('buyer')->group(function () {
     Route::post('/orders', [OrderController::class, 'createBuyerOrder'])->middleware('throttle:orders');
     Route::get('/orders', [OrderController::class, 'fetchBuyerOrders']);
+    Route::get('/orders/{order}/handoff-code', [OrderController::class, 'getBuyerHandoffCode']);
 });
 
 
@@ -55,9 +56,7 @@ Route::middleware(['auth:sanctum', 'role:SELLER'])->group(function () {
 });
 
 // -------------------------------------Order Routes-----------------------------------------------
-// Guest checkout remains supported for existing clients. Signed-in buyers use
-// /buyer/orders so their orders are saved to their account.
-Route::post('/create-order', [OrderController::class, 'createOrder'])->middleware('throttle:orders');
+Route::post('/create-order', [OrderController::class, 'createOrder'])->middleware(['auth:sanctum', 'role:BUYER', 'throttle:orders']);
 Route::post('/delivered',[OrderController::class, 'getTokenAndUpdateStatus'])->middleware('throttle:orders');
 
 Route::middleware(['auth:sanctum', 'role:SELLER'])->group(function () {
@@ -66,6 +65,8 @@ Route::middleware(['auth:sanctum', 'role:SELLER'])->group(function () {
     Route::put('/update-order', [OrderController::class, 'updateOrder']);
     Route::delete('delete-order', [OrderController::class, 'deleteOrder']);
     Route::put('/update-status', [OrderController::class, 'updateStatus']);
+    Route::post('/orders/{order}/cod-handoff', [OrderController::class, 'verifyCodHandoff'])->middleware('throttle:orders');
+    Route::post('/cod-debt/payment', [PaymentController::class, 'payCodDebt'])->middleware('throttle:orders');
 });
 
 // --------------------------------Dashboard Routes--------------------------------------------
@@ -92,9 +93,9 @@ Route::get('/market-sellers', [MarketplaceController::class, 'fetchSellersForMar
 
 //-------------------------- Payment API-----------------------------------------
 
-Route::post('/make-payment', [PaymentController::class, 'start']);
 Route::post('/moolre/callback', [PaymentController::class, 'receiveCallback']);
-Route::get('/moolre/latest', [PaymentController::class, 'checkStatus']);
+Route::middleware(['auth:sanctum', 'role:BUYER'])->post('/make-payment', [PaymentController::class, 'start']);
+Route::middleware('auth:sanctum')->get('/moolre/latest', [PaymentController::class, 'checkStatus']);
 
 
 // ----------------- Payout API----------------------------
@@ -126,7 +127,7 @@ Route::post('/store-reports', [StoreReportController::class, 'store'])->middlewa
 
 Route::post('/shared-carts', [SharedCartController::class, 'store'])->middleware('throttle:orders');
 Route::get('/shared-carts/{token}', [SharedCartController::class, 'show'])->middleware('throttle:orders');
-Route::post('/shared-carts/{token}/checkout', [SharedCartController::class, 'checkout'])->middleware('throttle:orders');
+Route::post('/shared-carts/{token}/checkout', [SharedCartController::class, 'checkout'])->middleware(['auth:sanctum', 'role:BUYER', 'throttle:orders']);
 
 // ----------------- Seller ratings ----------------------------
 

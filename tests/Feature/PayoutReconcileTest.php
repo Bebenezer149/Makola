@@ -104,6 +104,7 @@ class PayoutReconcileTest extends TestCase
             'phone_number' => '233200000001',
             'email' => 'payout-vendor@example.com',
             'password' => Hash::make('password'),
+            'role' => 'SELLER',
         ]);
 
         $ledger = Ledger::create([

@@ -18,9 +18,26 @@ class PaymentController extends Controller
             'order' => ['required', 'integer', 'exists:orders,id'],
         ]);
 
-        $order = Order::findOrFail($validated['order']);
+        $order = Order::whereKey($validated['order'])
+            ->where('buyer_id', $request->user()->id)
+            ->firstOrFail();
+
+        if ($order->payment_method === 'CASH') {
+            return response()->json([
+                'message' => 'Pay on Delivery service fees are started during checkout.',
+            ], 422);
+        }
+
+        if ($order->payments()->whereIn('payment_status', ['PENDING', 'PAID'])->exists()) {
+            return response()->json(['message' => 'A payment has already been started for this order.'], 409);
+        }
 
         return app(PaymentService::class)->createPayment($order);
+    }
+
+    public function payCodDebt(Request $request)
+    {
+        return app(PaymentService::class)->createCodDebtPayment($request->user());
     }
 
     public function receiveCallback(Request $request)
@@ -43,9 +60,9 @@ class PaymentController extends Controller
             ], 404);
         }
 
-        $order = Order::find($payment->order_id);
+        $order = $payment->order_id === null ? null : Order::find($payment->order_id);
 
-        if (!$order) {
+        if (!$order && $payment->payment_purpose !== 'COD_DEBT_PAYMENT') {
             return response()->json([
                 'message' => "Couldn't find order",
             ], 404);
@@ -101,6 +118,21 @@ class PaymentController extends Controller
         $validated = $request->validate([
             'reference' => ['required', 'string'],
         ]);
+
+        $payment = Payment::where('reference', $validated['reference'])->first();
+        if (! $payment) {
+            return response()->json(['message' => 'Payment not found.'], 404);
+        }
+
+        $user = $request->user();
+        $ownsPayment = $payment->payment_purpose === 'COD_DEBT_PAYMENT'
+            ? (int) $payment->vendor_id === (int) $user->id && $user->role === 'SELLER'
+            : ($user->role === 'BUYER'
+                && Order::whereKey($payment->order_id)->where('buyer_id', $user->id)->exists());
+
+        if (! $ownsPayment) {
+            return response()->json(['message' => 'Payment not found.'], 404);
+        }
 
         $checker = app(PaymentService::class);
         $data = $checker->checkStatus($validated['reference']);

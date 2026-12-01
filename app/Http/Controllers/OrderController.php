@@ -9,10 +9,12 @@ use App\Models\Payment;
 use App\Models\Product;
 use App\Models\StoreReview;
 use App\Models\User;
+use App\Services\CodDebtService;
 use App\Services\MoolreService;
 use App\Services\OrderPlacement;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\Cache;
+use Illuminate\Support\Facades\Crypt;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Validation\ValidationException;
 
@@ -20,7 +22,12 @@ class OrderController extends Controller
 {
     public function createOrder(Request $request)
     {
-        return $this->processOrder($request);
+        $buyer = $request->user();
+        if (! $buyer || $buyer->role !== 'BUYER') {
+            return response()->json(['message' => 'Sign in as a buyer before checkout.'], 401);
+        }
+
+        return $this->processOrder($request, $buyer);
     }
 
     private function processOrder(Request $request, ?User $buyer = null)
@@ -88,6 +95,86 @@ class OrderController extends Controller
        ]);
     }
 
+    public function getBuyerHandoffCode(Request $request, Order $order)
+    {
+        if ((int) $order->buyer_id !== (int) $request->user()->id) {
+            return response()->json(['message' => 'Order not found.'], 404);
+        }
+
+        if ($order->payment_method !== 'CASH' || ! in_array($order->status, ['PENDING', 'CONFIRMED'], true)) {
+            return response()->json(['message' => 'The Pay on Delivery code is not available.'], 410);
+        }
+
+        $feePayment = $order->payments()
+            ->where('payment_purpose', 'COD_SERVICE_FEE')
+            ->latest()
+            ->first();
+
+        if ($feePayment?->payment_status === 'PENDING') {
+            return response()->json(['message' => 'Confirming your MoMo service-fee payment.'], 202);
+        }
+
+        if ($feePayment?->payment_status !== 'PAID'
+            || ! $order->handoff_code_encrypted
+            || ! $order->handoff_code_expires_at
+            || $order->handoff_code_expires_at->isPast()) {
+            return response()->json(['message' => 'The Pay on Delivery code is not available.'], 410);
+        }
+
+        return response()->json([
+            'order_id' => $order->id,
+            'code' => Crypt::decryptString($order->handoff_code_encrypted),
+            'expires_at' => $order->handoff_code_expires_at,
+            'amount_due_at_handoff' => $order->cod_amount_due_at_handoff,
+        ]);
+    }
+
+    public function verifyCodHandoff(Request $request, Order $order, \App\Services\CodDebtService $codDebt)
+    {
+        $validated = $request->validate(['code' => ['required', 'digits:6']]);
+
+        $completed = DB::transaction(function () use ($request, $order, $validated, $codDebt) {
+            $lockedOrder = Order::whereKey($order->id)
+                ->where('vendor_id', $request->user()->id)
+                ->lockForUpdate()
+                ->firstOrFail();
+
+            if ($lockedOrder->payment_method !== 'CASH'
+                || $lockedOrder->status !== 'CONFIRMED'
+                || ! $lockedOrder->handoff_code_hash
+                || ! $lockedOrder->handoff_code_expires_at
+                || $lockedOrder->handoff_code_expires_at->isPast()
+                || ! $lockedOrder->payments()
+                    ->where('payment_purpose', 'COD_SERVICE_FEE')
+                    ->where('payment_status', 'PAID')
+                    ->exists()) {
+                throw ValidationException::withMessages([
+                    'order' => 'This Pay on Delivery order is not eligible for handoff confirmation.',
+                ]);
+            }
+
+            if (! hash_equals($lockedOrder->handoff_code_hash, hash('sha256', $validated['code']))) {
+                throw ValidationException::withMessages(['code' => 'The handoff code is incorrect.']);
+            }
+
+            $codDebt->recordCodCompletion($lockedOrder);
+            $lockedOrder->update([
+                'status' => 'DELIVERED',
+                'cod_commission_reserved' => false,
+                'cod_completed_at' => now(),
+                'handoff_code_hash' => null,
+                'handoff_code_encrypted' => null,
+            ]);
+
+            return $lockedOrder->fresh();
+        }, 3);
+
+        return response()->json([
+            'message' => 'Handoff confirmed. The COD order is marked delivered.',
+            'order' => $completed,
+        ]);
+    }
+
     public function fetchOrders()
     {
         $foundOrder = Order::paid()
@@ -131,8 +218,6 @@ class OrderController extends Controller
                 'phone_number' => 'required|string|max:255',
                 'delivery_to' => 'required|string|max:255',
                 'additional_notes' => 'required|string',
-                'payment_method' => 'required|in:MOMO,CASH',
-
             ]);
 
             $foundOrder->update($validated);
@@ -192,26 +277,28 @@ class OrderController extends Controller
                         ]);
                     }
                 }
+
+                app(\App\Services\CodDebtService::class)->releaseCodReservation($foundOrder);
             }
 
             if ($validated['status'] === 'DELIVERED') {
-                $ledger = Ledger::where('vendor_id', $foundOrder->vendor_id)
-                    ->lockForUpdate()
-                    ->first();
-
-                if (! $ledger) {
-                    $ledger = Ledger::create([
-                        'vendor_id' => $foundOrder->vendor_id,
-                        'available_balance' => 0,
-                        'payout_amount' => 0,
-                        'status' => 'live',
+                if ($foundOrder->payment_method === 'CASH') {
+                    throw ValidationException::withMessages([
+                        'status' => 'Pay on Delivery orders must be completed with the buyer handoff code.',
                     ]);
                 }
 
-                $ledger->increment('available_balance', (float) $foundOrder->subtotal_amount);
+                $foundOrder->update(['status' => 'DELIVERED']);
+                app(CodDebtService::class)->applyOnlineEarnings(
+                    (int) $foundOrder->vendor_id,
+                    (float) $foundOrder->subtotal_amount,
+                    (int) $foundOrder->id,
+                );
             }
 
-            $foundOrder->update(['status' => $validated['status']]);
+            if ($validated['status'] !== 'DELIVERED') {
+                $foundOrder->update(['status' => $validated['status']]);
+            }
 
             return $foundOrder;
         });
@@ -219,12 +306,12 @@ class OrderController extends Controller
         $sms = null;
 
         if ($validated['status'] === 'CONFIRMED') {
-            $sms = MoolreService::sendMessage(
-                $foundOrder->phone_number,
-                "Hey there, your order has been confirmed and will be dispatched soon. Let us know when it arrives here " .
-                    config('app.frontend_url') . '/confirm-order/' . $foundOrder->order_confirmation_token .
-                    ' Thanks for buying from ' . $request->user()->business_name
-            );
+            $message = $foundOrder->payment_method === 'CASH'
+                ? 'Your Pay on Delivery order #'.$foundOrder->id.' is confirmed. Have the 6-digit handoff code ready and share it only with the seller when the order arrives.'
+                : "Hey there, your order has been confirmed and will be dispatched soon. Let us know when it arrives here "
+                    .config('app.frontend_url').'/confirm-order/'.$foundOrder->order_confirmation_token
+                    .' Thanks for buying from '.$request->user()->business_name;
+            $sms = MoolreService::sendMessage($foundOrder->phone_number, $message);
         }
 
         return response()->json([
@@ -282,6 +369,12 @@ class OrderController extends Controller
                 ]);
             }
 
+            if ($foundOrder->payment_method === 'CASH') {
+                throw ValidationException::withMessages([
+                    'payment' => 'Pay on Delivery orders must be completed with the buyer handoff code.',
+                ]);
+            }
+
             if ($foundOrder->status === 'DELIVERED') {
                 $ledger = Ledger::where('vendor_id', $foundOrder->vendor_id)->first();
                 return [$foundOrder, $ledger];
@@ -293,23 +386,14 @@ class OrderController extends Controller
                 ]);
             }
 
-            $ledger = Ledger::where('vendor_id', $foundOrder->vendor_id)
-                ->lockForUpdate()
-                ->first();
-
-            if (! $ledger) {
-                $ledger = Ledger::create([
-                    'vendor_id' => $foundOrder->vendor_id,
-                    'available_balance' => 0,
-                    'payout_amount' => 0,
-                    'status' => 'live',
-                ]);
-            }
-
-            $ledger->increment('available_balance', $foundOrder->subtotal_amount);
             $foundOrder->update(['status' => 'DELIVERED']);
+            app(CodDebtService::class)->applyOnlineEarnings(
+                (int) $foundOrder->vendor_id,
+                (float) $foundOrder->subtotal_amount,
+                (int) $foundOrder->id,
+            );
 
-            return [$foundOrder, $ledger];
+            return [$foundOrder, Ledger::where('vendor_id', $foundOrder->vendor_id)->first()];
         });
 
         return response()->json([
@@ -359,6 +443,7 @@ class OrderController extends Controller
         $order = Order::whereKey($validated['order_id'])
             ->where('vendor_id', $user->id)
             ->where('payment_method', 'CASH')
+            ->whereNull('handoff_code_hash')
             ->first();
 
         if (! $order) {

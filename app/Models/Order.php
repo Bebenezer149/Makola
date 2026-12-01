@@ -8,7 +8,7 @@ use Illuminate\Database\Eloquent\Builder;
 class Order extends Model
 {
     //
-    protected $fillable=[
+    protected $fillable = [
         'vendor_id',
         'buyer_id',
         'customer_name',
@@ -21,10 +21,15 @@ class Order extends Model
         'is_token_expired',
         'total_amount',
         'payment_method',
-        'order_confirmation_token'
-
-        
-
+        'order_confirmation_token',
+        'cod_commission_owed',
+        'cod_amount_due_at_handoff',
+        'cod_commission_reserved',
+        'handoff_code_hash',
+        'handoff_code_encrypted',
+        'handoff_code_expires_at',
+        'handoff_code_sms_sent_at',
+        'cod_completed_at',
     ];
 
     protected function casts(): array
@@ -33,8 +38,19 @@ class Order extends Model
             'subtotal_amount' => 'decimal:2',
             'commission_amount' => 'decimal:2',
             'total_amount' => 'decimal:2',
+            'cod_commission_owed' => 'decimal:2',
+            'cod_amount_due_at_handoff' => 'decimal:2',
+            'cod_commission_reserved' => 'boolean',
+            'handoff_code_expires_at' => 'datetime',
+            'handoff_code_sms_sent_at' => 'datetime',
+            'cod_completed_at' => 'datetime',
         ];
     }
+
+    protected $hidden = [
+        'handoff_code_hash',
+        'handoff_code_encrypted',
+    ];
 
     public function vendor()
     {
@@ -53,6 +69,11 @@ class Order extends Model
 
     public function payments(){
         return $this->hasMany(Payment::class, "order_id");
+    }
+
+    public function codDebtTransactions()
+    {
+        return $this->hasMany(CodDebtTransaction::class);
     }
 
     public function scopePaid(Builder $query): Builder

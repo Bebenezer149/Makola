@@ -4,11 +4,10 @@ namespace App\Services;
 
 use App\Models\Order;
 use App\Models\OrderItem;
-use App\Models\Payment;
 use App\Models\Product;
 use App\Models\User;
 use Illuminate\Http\JsonResponse;
-use Illuminate\Support\Facades\Cache;
+use Illuminate\Support\Facades\Crypt;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Str;
 use Illuminate\Validation\ValidationException;
@@ -29,27 +28,15 @@ class OrderPlacement
     {
         $order = $this->create($details, $items, $buyer);
 
-        if ($order->payment_method === 'CASH') {
-            $payment = Payment::create([
-                'order_id' => $order->id,
-                'vendor_id' => $order->vendor_id,
-                'amount' => $order->total_amount,
-                'reference' => 'BS-'.$order->id.'-'.strtoupper(Str::random(6)),
-                'payment_method' => 'CASH',
-                'payment_status' => 'PENDING',
-            ]);
-            $cashToken = (string) random_int(100000, 999999);
-            Cache::put('confirmation_token_'.$order->id, $cashToken, now()->addDay());
-
-            return [response()->json([
-                'message' => 'Cash token stored',
-                'token' => $cashToken,
-                'payment' => $payment,
-                'order' => $order,
-            ]), $order];
-        }
-
-        $paymentResponse = $this->payments->createPayment($order);
+        $isCod = $order->payment_method === 'CASH';
+        $paymentResponse = $isCod
+            ? $this->payments->createPayment(
+                $order,
+                (float) $order->commission_amount,
+                'COD_SERVICE_FEE',
+                rtrim((string) config('app.frontend_url'), '/').'/success?order='.$order->id.'&mode=COD',
+            )
+            : $this->payments->createPayment($order);
 
         if ($paymentResponse->getStatusCode() >= 400) {
             $this->releaseReservation($order->id);
@@ -61,7 +48,9 @@ class OrderPlacement
         }
 
         return [response()->json([
-            'message' => 'Order created. Complete payment to submit it to the seller.',
+            'message' => $isCod
+                ? 'Order created. Pay the service fee to submit it to the seller.'
+                : 'Order created. Complete payment to submit it to the seller.',
             'order' => $order,
             'payment_data' => $paymentResponse,
         ], 201), $order];
@@ -88,12 +77,60 @@ class OrderPlacement
                 throw ValidationException::withMessages(['items' => 'An order can contain products from only one store.']);
             }
 
+            $seller = User::whereKey($products->first()->vendor_id)
+                ->lockForUpdate()
+                ->firstOrFail();
+            $isCod = ($details['payment_method'] ?? 'MOMO') === 'CASH';
+            $subtotal = 0.0;
+            foreach ($requestedQuantities as $productId => $quantity) {
+                $subtotal += (float) $products[$productId]->price * $quantity;
+            }
+            $subtotal = round($subtotal, 2);
+
+            if ($isCod) {
+                if (! $buyer || $buyer->role !== 'BUYER') {
+                    throw ValidationException::withMessages(['payment_method' => 'Sign in as a buyer to use Pay on Delivery.']);
+                }
+
+                $codDebt = app(CodDebtService::class);
+                $codDebt->refreshEnabledState($seller);
+                $seller->refresh();
+
+                if (! $seller->cod_enabled) {
+                    throw ValidationException::withMessages(['payment_method' => 'This seller is not eligible for Pay on Delivery.']);
+                }
+
+                if ($subtotal < 20.00) {
+                    throw ValidationException::withMessages([
+                        'payment_method' => 'Pay on Delivery is available for item subtotals of at least GH₵20.00.',
+                    ]);
+                }
+
+                $commissionOwed = round($subtotal * 0.03, 2);
+                $exposure = round(
+                    abs(min(0, (float) $seller->cod_debt_balance))
+                    + (float) $seller->cod_reserved_commission
+                    + $commissionOwed,
+                    2,
+                );
+
+                if ($exposure > CodDebtService::DEBT_CAP) {
+                    throw ValidationException::withMessages([
+                        'payment_method' => 'This seller has reached the Pay on Delivery commission limit.',
+                    ]);
+                }
+            } else {
+                $commissionOwed = 0.0;
+            }
+
             foreach ($requestedQuantities as $productId => $quantity) {
                 if ($products[$productId]->quantity < $quantity) {
                     throw ValidationException::withMessages(['items' => "Insufficient stock for {$products[$productId]->product_name}."]);
                 }
             }
 
+            $commission = self::serviceFee($subtotal);
+            $handoffCode = $isCod ? (string) random_int(100000, 999999) : null;
             $order = Order::create([
                 'vendor_id' => $products->first()->vendor_id,
                 'buyer_id' => $buyer?->id,
@@ -103,13 +140,24 @@ class OrderPlacement
                 'additional_notes' => $details['additional_notes'] ?? '',
                 'payment_method' => $details['payment_method'] ?? 'MOMO',
                 'status' => 'PENDING',
-                'total_amount' => 0,
+                'subtotal_amount' => $subtotal,
+                'commission_amount' => $commission,
+                'total_amount' => round($subtotal + $commission, 2),
+                'cod_commission_owed' => $commissionOwed,
+                'cod_amount_due_at_handoff' => $isCod ? $subtotal : 0,
+                'cod_commission_reserved' => $isCod,
+                'handoff_code_hash' => $handoffCode ? hash('sha256', $handoffCode) : null,
+                'handoff_code_encrypted' => $handoffCode ? Crypt::encryptString($handoffCode) : null,
+                'order_confirmation_token' => Str::random(32),
             ]);
 
-            $total = 0;
+            if ($isCod) {
+                $seller->increment('cod_reserved_commission', $commissionOwed);
+            }
+
             foreach ($requestedQuantities as $productId => $quantity) {
                 $product = $products[$productId];
-                $subtotal = round((float) $product->price * $quantity, 2);
+                $lineSubtotal = round((float) $product->price * $quantity, 2);
                 $remainingQuantity = $product->quantity - $quantity;
 
                 OrderItem::create([
@@ -117,24 +165,14 @@ class OrderPlacement
                     'order_id' => $order->id,
                     'unit_price' => $product->price,
                     'quantity' => $quantity,
-                    'subtotal' => $subtotal,
+                    'subtotal' => $lineSubtotal,
                 ]);
 
                 $product->update([
                     'quantity' => $remainingQuantity,
                     'status' => $remainingQuantity === 0 ? 'OUT_OF_STOCK' : 'AVAILABLE',
                 ]);
-                $total += $subtotal;
             }
-
-            $subtotal = round($total, 2);
-            $commission = self::serviceFee($subtotal);
-            $order->update([
-                'subtotal_amount' => $subtotal,
-                'commission_amount' => $commission,
-                'total_amount' => round($subtotal + $commission, 2),
-                'order_confirmation_token' => Str::random(32),
-            ]);
 
             return $order;
         }, 3);
@@ -178,6 +216,7 @@ class OrderPlacement
                 }
             }
 
+            app(CodDebtService::class)->releaseCodReservation($order);
             $order->update(['status' => 'CANCELLED']);
         });
     }

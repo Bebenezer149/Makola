@@ -4,6 +4,7 @@ namespace App\Http\Controllers;
 
 use App\Models\Order;
 use App\Models\Product;
+use App\Services\CodDebtService;
 use Illuminate\Http\Request;
 
 class DashboardController extends Controller
@@ -19,6 +20,9 @@ class DashboardController extends Controller
         $cancelledOrder=Order::paid()->where('vendor_id', $vendor_id)->where('status', 'CANCELLED')->count();
         $pendingOrders=Order::paid()->where('vendor_id',$vendor_id)->where('status', 'PENDING')->count();
         $totalRevenue=Order::paid()->where('vendor_id', $vendor_id)->where('status','DELIVERED')->sum('subtotal_amount');
+        $seller = $request->user();
+        app(CodDebtService::class)->refreshEnabledState($seller);
+        $seller->refresh();
 
         // if('vendor_id' !== $vendor_id){
         //     return response([
@@ -34,7 +38,10 @@ class DashboardController extends Controller
             'delivered_orders'=>$deliveredOrder,
             'cancelled_orders'=>$cancelledOrder,
             'pending_orders'=>$pendingOrders,
-            'total_revenue'=> $totalRevenue
+            'total_revenue'=> $totalRevenue,
+            'cod_debt_balance' => $seller->cod_debt_balance,
+            'cod_reserved_commission' => $seller->cod_reserved_commission,
+            'cod_enabled' => $seller->cod_enabled,
         ]);
 
     }

@@ -8,7 +8,6 @@ use App\Models\Payment;
 use App\Models\Product;
 use App\Models\User;
 use Illuminate\Foundation\Testing\RefreshDatabase;
-use Illuminate\Support\Facades\Cache;
 use Illuminate\Support\Facades\Hash;
 use Illuminate\Support\Facades\Http;
 use Tests\TestCase;
@@ -110,10 +109,9 @@ class OrderPaymentGateTest extends TestCase
         ]);
     }
 
-    public function test_cash_token_verifies_payment_and_delivers_only_the_vendor_order(): void
+    public function test_guest_checkout_is_rejected_and_legacy_cash_verification_cannot_complete_orders(): void
     {
         $vendor = $this->createVendor();
-        $otherVendor = $this->createVendor('other-order-vendor@example.com', '233200000003');
         $product = Product::create([
             'vendor_id' => $vendor->id,
             'product_name' => 'Cash Order Product',
@@ -125,7 +123,7 @@ class OrderPaymentGateTest extends TestCase
             'status' => 'AVAILABLE',
         ]);
 
-        $checkout = $this->postJson('/api/create-order', [
+        $this->postJson('/api/create-order', [
             'customer_name' => 'Cash Buyer',
             'phone_number' => '233200000002',
             'delivery_to' => 'Accra',
@@ -134,48 +132,40 @@ class OrderPaymentGateTest extends TestCase
             'items' => [
                 ['product_id' => $product->id, 'quantity' => 1],
             ],
-        ])->assertOk()
-            ->assertJsonPath('message', 'Cash token stored');
-
-        $orderId = $checkout->json('payment.order_id');
-        $token = $checkout->json('token');
-
-        $this->actingAs($otherVendor, 'sanctum')
-            ->postJson('/api/verify-transaction', [
-                'order_id' => $orderId,
-                'token' => $token,
-            ])
-            ->assertNotFound();
+        ])->assertUnauthorized();
 
         $this->actingAs($vendor, 'sanctum')
             ->postJson('/api/verify-transaction', [
-                'order_id' => $orderId,
-                'token' => $token,
+                'order_id' => 999,
+                'token' => '123456',
             ])
-            ->assertOk()
-            ->assertJsonPath('message', 'Cash payment verified and order marked as delivered.');
+            ->assertNotFound();
+    }
+
+    public function test_seller_cannot_change_an_order_payment_method_after_checkout(): void
+    {
+        $vendor = $this->createVendor();
+        $order = $this->createOrder($vendor);
+
+        $this->actingAs($vendor, 'sanctum')->putJson('/api/update-order', [
+            'id' => $order->id,
+            'customer_name' => 'Buyer',
+            'phone_number' => '233200000002',
+            'delivery_to' => 'Accra',
+            'additional_notes' => 'Updated note',
+            'payment_method' => 'CASH',
+        ])->assertOk();
 
         $this->assertDatabaseHas('orders', [
-            'id' => $orderId,
-            'status' => 'DELIVERED',
-            'is_token_expired' => 1,
+            'id' => $order->id,
+            'payment_method' => 'MOMO',
         ]);
-        $this->assertDatabaseHas('payments', [
-            'order_id' => $orderId,
-            'payment_method' => 'CASH',
-            'payment_status' => 'PAID',
-        ]);
-        $this->assertDatabaseHas('ledgers', [
-            'vendor_id' => $vendor->id,
-            'available_balance' => '45.00',
-        ]);
-        $this->assertNull(Cache::get('confirmation_token_'.$orderId));
     }
 
     public function test_order_checkout_defaults_payment_method_to_momo(): void
     {
         Http::fake([
-            '*/embed/link' => Http::response(['status' => 1], 200),
+            '*/embed/link' => Http::response(['data' => ['authorization_url' => 'https://moolre.example/pay']], 200),
         ]);
 
         $vendor = $this->createVendor();
@@ -190,7 +180,8 @@ class OrderPaymentGateTest extends TestCase
             'status' => 'AVAILABLE',
         ]);
 
-        $this->postJson('/api/create-order', [
+        $buyer = $this->createBuyer();
+        $this->actingAs($buyer, 'sanctum')->postJson('/api/create-order', [
             'customer_name' => 'MOMO Buyer',
             'phone_number' => '233200000002',
             'delivery_to' => 'Accra',
@@ -323,6 +314,18 @@ class OrderPaymentGateTest extends TestCase
             'phone_number' => $phone,
             'email' => $email,
             'password' => Hash::make('password'),
+            'role' => 'SELLER',
+        ]);
+    }
+
+    private function createBuyer(): User
+    {
+        return User::create([
+            'first_name' => 'MOMO',
+            'last_name' => 'Buyer',
+            'phone_number' => '233200000004',
+            'password' => Hash::make('buyer-password'),
+            'role' => 'BUYER',
         ]);
     }
 

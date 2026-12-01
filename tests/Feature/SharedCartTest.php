@@ -50,7 +50,8 @@ class SharedCartTest extends TestCase
         $scarf = $this->createProduct($vendor, 'Kente Scarf', 120, 5);
         $token = $this->postJson('/api/shared-carts', $this->sharePayload([['product_id' => $scarf->id, 'quantity' => 2]]))->json('token');
 
-        $this->postJson("/api/shared-carts/{$token}/checkout", ['payer_name' => 'Uncle Kofi'])
+        $buyer = $this->createBuyer();
+        $this->actingAs($buyer, 'sanctum')->postJson("/api/shared-carts/{$token}/checkout", ['payer_name' => 'Uncle Kofi'])
             ->assertCreated()
             ->assertJsonPath('payment_data.original.moolre_response.data.authorization_url', 'https://pay.example/abc');
 
@@ -66,21 +67,21 @@ class SharedCartTest extends TestCase
         // Once paid, the link shows as paid and can't be paid again.
         Payment::where('order_id', $order->id)->update(['payment_status' => 'PAID']);
         $this->getJson("/api/shared-carts/{$token}")->assertJsonPath('status', 'paid');
-        $this->postJson("/api/shared-carts/{$token}/checkout")->assertStatus(409);
+        $this->actingAs($buyer, 'sanctum')->postJson("/api/shared-carts/{$token}/checkout")->assertStatus(409);
         $this->assertSame(1, Order::count());
     }
 
     public function test_retrying_an_abandoned_payment_releases_the_earlier_reservation(): void
     {
-        Http::fake(['*' => Http::response(['data' => []], 200)]);
+        Http::fake(['*' => Http::response(['data' => ['authorization_url' => 'https://pay.example/abc']], 200)]);
         $vendor = $this->createVendor();
         $scarf = $this->createProduct($vendor, 'Kente Scarf', 120, 5);
         $token = $this->postJson('/api/shared-carts', $this->sharePayload([['product_id' => $scarf->id, 'quantity' => 2]]))->json('token');
 
-        $this->postJson("/api/shared-carts/{$token}/checkout")->assertCreated();
+        $buyer = $this->createBuyer();
+        $this->actingAs($buyer, 'sanctum')->postJson("/api/shared-carts/{$token}/checkout")->assertCreated();
         // A retry straight away is refused while the first payment may still complete.
         $this->postJson("/api/shared-carts/{$token}/checkout")->assertStatus(409);
-
         $this->travel(11)->minutes();
         $this->postJson("/api/shared-carts/{$token}/checkout")->assertCreated();
 
@@ -115,7 +116,8 @@ class SharedCartTest extends TestCase
 
         $this->travel(SharedCart::LIFETIME_DAYS + 1)->days();
         $this->getJson("/api/shared-carts/{$token}")->assertJsonPath('status', 'expired');
-        $this->postJson("/api/shared-carts/{$token}/checkout")->assertStatus(410);
+        $this->actingAs($this->createBuyer(), 'sanctum')
+            ->postJson("/api/shared-carts/{$token}/checkout")->assertStatus(410);
     }
 
     public function test_items_that_sold_out_since_sharing_are_flagged(): void
@@ -149,6 +151,21 @@ class SharedCartTest extends TestCase
         return User::create([
             'first_name' => 'Ama', 'last_name' => 'Mensah', 'business_name' => 'Ama Crafts', 'link' => 'ama-crafts',
             'phone_number' => '0240000001', 'email' => 'ama@example.com', 'password' => Hash::make('password'),
+            'role' => 'SELLER',
+        ]);
+    }
+
+    private function createBuyer(): User
+    {
+        static $counter = 0;
+        $counter++;
+
+        return User::create([
+            'first_name' => 'Shared',
+            'last_name' => 'Buyer',
+            'phone_number' => '23320000010'.(string) $counter,
+            'password' => Hash::make('buyer-password'),
+            'role' => 'BUYER',
         ]);
     }
 
