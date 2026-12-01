@@ -5,6 +5,7 @@ namespace App\Http\Controllers;
 use App\Models\Ledger;
 use App\Models\Payout;
 use App\Services\PaymentService;
+use App\Services\PayoutReconciler;
 use Illuminate\Http\Client\ConnectionException;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\DB;
@@ -130,28 +131,17 @@ class PayoutController extends Controller
             ], 202);
         }
 
-        $providerData = $providerResponse->json();
-        $status = $providerResponse->successful()
-            ? data_get($providerData, 'data.txstatus')
-            : null;
-
-        $payoutStatus = $this->applyProviderStatus($payout->id, $status);
-
-        if (! $providerResponse->successful() || ! in_array((string) $status, ['0', '1', '2'], true)) {
-            return response()->json([
-                'message' => 'Payout status is pending confirmation. Check again using the reference.',
-                'payout_id' => $payout->id,
-                'reference' => $payout->reference,
-                'payout_status' => $payoutStatus,
-                'amounts' => $this->payoutAmounts($payout),
-            ], 202);
-        }
+        $reconciler = app(PayoutReconciler::class);
+        $payoutStatus = $reconciler->apply(
+            $payout->id,
+            $reconciler->outcomeFromResponse($providerResponse, isInitiation: true)
+        );
 
         return response()->json([
             'message' => match ($payoutStatus) {
                 'RELEASED' => 'Payout completed.',
                 'REFUNDED' => 'Payout failed; reserved funds were returned.',
-                default => 'Payout is being processed.',
+                default => 'Payout is being processed. Check again using the reference.',
             },
             'payout_id' => $payout->id,
             'reference' => $payout->reference,
@@ -182,29 +172,7 @@ class PayoutController extends Controller
             ], 409);
         }
 
-        try {
-            $providerResponse = app(PaymentService::class)->checkTransferStatus($payout->reference);
-        } catch (ConnectionException $exception) {
-            Log::warning('Moolre payout status check failed.', [
-                'payout_id' => $payout->id,
-                'reference' => $payout->reference,
-                'exception' => $exception->getMessage(),
-            ]);
-
-            return response()->json([
-                'message' => 'Payout status is still unknown. Check again later.',
-                'payout_id' => $payout->id,
-                'reference' => $payout->reference,
-                'payout_status' => 'PENDING',
-                'amounts' => $this->payoutAmounts($payout),
-            ], 202);
-        }
-
-        $providerData = $providerResponse->json();
-        $status = $providerResponse->successful()
-            ? data_get($providerData, 'data.txstatus')
-            : null;
-        $payoutStatus = $this->applyProviderStatus($payout->id, $status);
+        $payoutStatus = app(PayoutReconciler::class)->reconcile($payout);
 
         return response()->json([
             'message' => 'Payout status checked.',
@@ -222,38 +190,5 @@ class PayoutController extends Controller
             'service_fee' => $payout->service_fee,
             'transfer_amount' => $payout->transfer_amount,
         ];
-    }
-
-    private function applyProviderStatus(int $payoutId, mixed $providerStatus): string
-    {
-        return DB::transaction(function () use ($payoutId, $providerStatus) {
-            $payout = Payout::whereKey($payoutId)
-                ->lockForUpdate()
-                ->firstOrFail();
-
-            if ($payout->payout_status !== 'PENDING') {
-                return $payout->payout_status;
-            }
-
-            $status = is_int($providerStatus) || is_string($providerStatus)
-                ? (string) $providerStatus
-                : null;
-            if ($status === '1') {
-                $payout->update(['payout_status' => 'RELEASED']);
-                return 'RELEASED';
-            }
-
-            if (in_array($status, ['0', '2'], true)) {
-                $ledger = Ledger::whereKey($payout->ledger_id)
-                    ->lockForUpdate()
-                    ->firstOrFail();
-
-                $ledger->increment('available_balance', $payout->payout_amount);
-                $payout->update(['payout_status' => 'REFUNDED']);
-                return 'REFUNDED';
-            }
-
-            return 'PENDING';
-        });
     }
 }

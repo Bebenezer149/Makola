@@ -11,13 +11,17 @@ class MarketplaceController extends Controller
     //
 
     public function fetchProductsForShelf(Request $request){
-       $products=Product::with('product_image')
+       // Only the store's public slug and name are exposed, so shelf items can link to the store.
+       $products=Product::with(['product_image', 'user:id,link,business_name'])
            ->where('status','AVAILABLE')
            ->get();
        return response()->json($products);
     }
     public function fetchSellersForMarket(Request $request){
-        $sellers=User::paginate(10);
+        // Public storefront details only: never expose sellers' email, phone or account fields.
+        $sellers=User::select(['id', 'business_name', 'link', 'profile_picture', 'banner'])
+            ->withCount(['products as available_products' => fn ($query) => $query->where('status', 'AVAILABLE')])
+            ->paginate(10);
 
         return response()->json($sellers);
     }

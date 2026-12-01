@@ -45,18 +45,16 @@ return [
     'phone_number_id'=>env('WHATSAPP_PHONE_NUMBER_ID'),
     
    ],
-   'smess'=>[
-    'api_key'=>env("SMESS_API_KEY"),
-    'smess_url'=>env("SMESS_URL")
-   ],
    'moolre'=>[
+    'api_url'=>env('MOOLRE_BASE_URL', 'https://api.moolre.com'),
+    'api_user'=>env('MOOLRE_API_USER', 'bluespace0fficial'),
     'api_vaskey'=>env('MOOLRE_API_VASKEY'),
-    'api_url'=>env('MOOLRE_URL'),
-    'senderid'=>env('SENDER_ID')
-    
-   ],
-   'moolre-pay'=>[
-    'api-username'=>env('X-API-USER'),
+    'public_key'=>env('X-API-PUBKEY'),
+    'private_key'=>env('PRIVATE'),
+    'account_number'=>env('ACCOUNTNUMBER'),
+    'email'=>env('MOOLRE_EMAIL'),
+    'senderid'=>env('MOOLRE_SENDER_ID', 'BlueSpace'),
+    'callback_url'=>env('MOOLRE_CALLBACK_URL', 'https://makola-pzk5.onrender.com/api/moolre/callback'),
    ],
    'paystack'=>[
     'api_secret'=>env('PAYSTACK_TEST_SECRET_KEY'),

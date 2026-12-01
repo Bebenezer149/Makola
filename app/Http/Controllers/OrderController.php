@@ -28,7 +28,7 @@ class OrderController extends Controller
             'customer_name' => 'required|string|max:255',
             'phone_number' => 'required|string|max:255',
             'delivery_to' => 'required|string|max:255',
-            'additional_notes' => 'required|string',
+            'additional_notes' => 'nullable|string|max:1000',
             'items' => 'required|array|min:1|max:100',
             'items.*.product_id' => 'required|integer|exists:products,id',
             'items.*.quantity' => 'required|integer|min:1',
@@ -64,7 +64,7 @@ class OrderController extends Controller
                 'customer_name' => $validated['customer_name'],
                 'phone_number' => $validated['phone_number'],
                 'delivery_to' => $validated['delivery_to'],
-                'additional_notes' => $validated['additional_notes'],
+                'additional_notes' => $validated['additional_notes'] ?? '',
                 'payment_method' => "MOMO",
                 'status' => 'PENDING',
                 'total_amount' => 0,
@@ -130,9 +130,9 @@ class OrderController extends Controller
     {
         $foundOrder = Order::paid()
             ->where('vendor_id', auth()->id())
+            ->with('Items.product:id,product_name,img')
             ->orderBy('created_at', 'desc')
             ->get();
-
 
         return response()->json([
             'message' => 'Orders retrieved successfully',
@@ -261,7 +261,7 @@ class OrderController extends Controller
             $sms = MoolreService::sendMessage(
                 $foundOrder->phone_number,
                 "Hey there, your order has been confirmed and will be dispatched soon. Let us know when it arrives here " .
-                    env('FRONTEND_URL') . '/confirm-order/' . $foundOrder->order_confirmation_token .
+                    config('app.frontend_url') . '/confirm-order/' . $foundOrder->order_confirmation_token .
                     ' Thanks for buying from ' . $request->user()->business_name
             );
         }
@@ -393,14 +393,17 @@ class OrderController extends Controller
     {
         $token = $request->token;
 
-        $order = Order::where('order_confirmation_token', $token)->first();
+        $order = is_string($token) && $token !== ''
+            ? Order::where('order_confirmation_token', $token)->with('Items.product')->first()
+            : null;
+
         if ($order) {
             return response()->json([
                 'order' => $order
             ]);
         }
         return response()->json([
-            'order' => "Couldn't find order"
-        ]);
+            'message' => "Couldn't find order"
+        ], 404);
     }
 }

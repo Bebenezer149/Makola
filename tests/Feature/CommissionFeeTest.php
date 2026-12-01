@@ -18,6 +18,7 @@ class CommissionFeeTest extends TestCase
     public function test_checkout_adds_two_percent_capped_at_five_and_credits_vendor_subtotal(): void
     {
         Http::fake([
+            '*/open/transact/status' => Http::response(['data' => ['txstatus' => 1]], 200),
             '*' => Http::response(['data' => []], 200),
         ]);
 
@@ -69,7 +70,7 @@ class CommissionFeeTest extends TestCase
     public function test_withdrawal_fee_is_taken_from_requested_amount_and_failed_payout_refunds_gross_amount(): void
     {
         Http::fake([
-            '*' => Http::response(['data' => ['txstatus' => 0]], 200),
+            '*' => Http::response(['data' => ['txstatus' => 2]], 200),
         ]);
 
         $vendor = $this->createVendor();
@@ -115,6 +116,7 @@ class CommissionFeeTest extends TestCase
         return User::create([
             'first_name' => 'Commission',
             'last_name' => 'Vendor',
+            'link' => 'commission-vendor',
             'business_name' => 'Commission Vendor',
             'phone_number' => '233200000001',
             'email' => 'commission-vendor@example.com',
@@ -134,6 +136,22 @@ class CommissionFeeTest extends TestCase
             'img' => 'placeholder',
             'status' => 'AVAILABLE',
         ]);
+    }
+
+    public function test_checkout_note_is_optional(): void
+    {
+        Http::fake(['*' => Http::response(['data' => []], 200)]);
+        $product = $this->createProduct($this->createVendor(), 50);
+
+        $this->postJson('/api/create-order', [
+            'customer_name' => 'Buyer',
+            'phone_number' => '0240000002',
+            'delivery_to' => 'Accra',
+            'additional_notes' => '',
+            'items' => [['product_id' => $product->id, 'quantity' => 1]],
+        ])->assertCreated();
+
+        $this->assertDatabaseHas('orders', ['customer_name' => 'Buyer', 'additional_notes' => '']);
     }
 
     private function placeOrder(Product $product): Order
