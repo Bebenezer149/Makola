@@ -156,6 +156,27 @@ class CommissionFeeTest extends TestCase
         $this->assertDatabaseHas('orders', ['customer_name' => 'Buyer', 'additional_notes' => '']);
     }
 
+    public function test_momo_checkout_redirect_returns_to_the_order_sellers_store(): void
+    {
+        Http::fake(['*' => Http::response(['data' => ['authorization_url' => 'https://moolre.example/pay']], 200)]);
+        $vendor = $this->createVendor();
+        $product = $this->createProduct($vendor, 50);
+
+        $response = $this->actingAs($this->createBuyer(), 'sanctum')->postJson('/api/create-order', [
+            'customer_name' => 'Buyer',
+            'phone_number' => '0240000002',
+            'delivery_to' => 'Accra',
+            'additional_notes' => '',
+            'items' => [['product_id' => $product->id, 'quantity' => 1]],
+        ])->assertCreated();
+
+        $orderId = $response->json('order.id');
+        Http::assertSent(fn ($request) => str_contains($request->url(), '/embed/link')
+            && $request->data()['redirect'] === config('app.frontend_url')
+                .'/success?order='.$orderId.'&store='.rawurlencode($vendor->link)
+        );
+    }
+
     private function placeOrder(Product $product): Order
     {
         $response = $this->actingAs($this->createBuyer(), 'sanctum')->postJson('/api/create-order', [

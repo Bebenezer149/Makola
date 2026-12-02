@@ -27,7 +27,9 @@ class AppServiceProvider extends ServiceProvider
         RateLimiter::for('login', fn (Request $request) => Limit::perMinute(5)->by($request->ip().'|'.strtolower((string) $request->input('email'))));
         RateLimiter::for('buyer-login', fn (Request $request) => Limit::perMinute(5)->by($request->ip().'|'.(string) $request->input('phone_number')));
         RateLimiter::for('registration', fn (Request $request) => Limit::perHour(10)->by($request->ip()));
-        RateLimiter::for('password-reset', fn (Request $request) => Limit::perHour(5)->by($request->ip().'|'.strtolower((string) $request->input('email'))));
+        RateLimiter::for('password-reset', fn (Request $request) => Limit::perHour(5)->by($request->ip().'|'.preg_replace('/\D+/', '', (string) $request->input('phone_number'))));
+        RateLimiter::for('password-reset-verify', fn (Request $request) => Limit::perMinute(10)
+            ->by($request->ip().'|'.preg_replace('/\D+/', '', (string) $request->input('phone_number'))));
         RateLimiter::for('orders', fn (Request $request) => Limit::perMinute(20)->by($request->ip()));
         RateLimiter::for('reports', fn (Request $request) => Limit::perHour(5)->by($request->ip()));
         RateLimiter::for('tracking', fn (Request $request) => Limit::perMinute(60)->by($request->ip()));
@@ -62,7 +64,7 @@ class AppServiceProvider extends ServiceProvider
         });
 
         ResetPassword::createUrlUsing(function ($user, string $token){
-            return config('app.frontend_url')."/reset-password"."?token={$token}"."&email=".urlencode($user->email);
+            return config('app.frontend_url')."/reset-password"."?token={$token}"."&phone=".urlencode($user->phone_number);
         });
     }
 }

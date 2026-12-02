@@ -61,6 +61,14 @@ If you discover a security vulnerability within Laravel, please send an e-mail t
 
 The Laravel framework is open-sourced software licensed under the [MIT license](https://opensource.org/licenses/MIT).
 
+## Phone password recovery
+
+Password reset links are sent by SMS to the account's registered phone number;
+email is not required, including for buyer accounts. The phone-keyed reset-token
+table is created by the normal migrations. Moolre SMS credentials and the
+frontend URL must be configured for reset links to be delivered and point to
+the deployed app.
+
 ## Platform administration
 
 Run `php artisan migrate --force` before the first setup. Configure

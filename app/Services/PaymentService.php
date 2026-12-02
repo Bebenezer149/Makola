@@ -29,10 +29,13 @@ class PaymentService
         $reference = "BS-{$order->id}-" . strtoupper(Str::random(6));
 
         try {
+            $storeSlug = $order->vendor()->value('link');
+            $successUrl = rtrim((string) config('app.frontend_url'), '/').'/success?order='
+                .$order->id.($storeSlug ? '&store='.rawurlencode($storeSlug) : '');
             $feedback = $this->requestCollection(
                 $amount,
                 $reference,
-                $redirect ?? rtrim((string) config('app.frontend_url'), '/').'/success',
+                $redirect ?? $successUrl,
             );
         } catch (ConnectionException $exception) {
             Log::warning('Moolre order payment link request failed.', [

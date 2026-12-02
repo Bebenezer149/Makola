@@ -107,7 +107,7 @@ Route::middleware(['auth:sanctum', 'role:SELLER'])->group(function () {
 // Reset password Endpoint Test
 
 Route::post('/forgot-password', [ForgotPasswordController::class, 'sendResetLink'])->middleware('throttle:password-reset');
-Route::post('/reset-password', [ResetPasswordController::class, 'resetPassword']);
+Route::post('/reset-password', [ResetPasswordController::class, 'resetPassword'])->middleware('throttle:password-reset-verify');
 
 Route::get('/whatsapp/webhook', [WhatsAppController::class, 'verify']);
 Route::post('/whatsapp/webhook', [WhatsAppController::class, 'webhook']);
