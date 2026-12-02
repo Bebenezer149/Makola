@@ -60,3 +60,26 @@ If you discover a security vulnerability within Laravel, please send an e-mail t
 ## License
 
 The Laravel framework is open-sourced software licensed under the [MIT license](https://opensource.org/licenses/MIT).
+
+## Platform administration
+
+Run `php artisan migrate --force` before the first setup. Configure
+`ADMIN_BOOTSTRAP_EMAIL` and `ADMIN_BOOTSTRAP_PHONE` in the backend deployment
+environment to identify the existing platform account that will become the
+first owner. At the private dashboard route, choose **First-time owner setup**,
+enter that account's email and password, and verify the SMS code sent to its
+registered phone. This setup is available only until an administrator has been
+created. The owner can then onboard existing platform users into Administrator,
+Support, or Analyst roles; each invite is verified by SMS. Administrator sign-in
+also requires a password and a short-lived SMS code. Configure the Moolre SMS
+credentials before setup or sign-in.
+
+The `php artisan admin:bootstrap` console command remains available as an
+operator-only fallback and uses the same configured owner email and phone.
+
+The owner can onboard existing users as Administrator, Support, or Analyst from
+the admin dashboard. Admin roles, suspension changes, seller verification, and
+report status changes are audited. Dashboard URLs are configured in the
+frontend build via `VITE_ADMIN_PATH`; keep the production value private and
+unguessable, but do not rely on URL secrecy instead of the API authorization
+and SMS checks.

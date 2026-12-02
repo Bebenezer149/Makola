@@ -5,6 +5,12 @@ namespace App\Models;
 use Illuminate\Database\Eloquent\Model;
 use Illuminate\Database\Eloquent\Builder;
 
+/**
+ * @property int $id
+ * @property string $customer_name
+ * @property string $status
+ * @property float|string $total_amount
+ */
 class Order extends Model
 {
     //

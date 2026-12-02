@@ -155,7 +155,7 @@ class ProductController extends Controller
     {
         $link = $request->query('link');
 
-        $vendor = User::where('link', $link)->firstOrFail();
+        $vendor = User::where('link', $link)->whereNull('suspended_at')->firstOrFail();
 
         $foundProduct = Product::with('product_image')
             ->where('vendor_id', $vendor->id)

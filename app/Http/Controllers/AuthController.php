@@ -59,7 +59,7 @@ class AuthController extends Controller
 
         $user = User::where('email', $credentials['email'])->first();
 
-        if (!$user || $user->role !== 'SELLER' || !Hash::check($credentials['password'], $user->password)) {
+        if (!$user || $user->role !== 'SELLER' || $user->suspended_at || !Hash::check($credentials['password'], $user->password)) {
 
             return response()->json([
                 'message' => 'Invalid credentials',
@@ -188,7 +188,7 @@ class AuthController extends Controller
             ->where('role', 'BUYER')
             ->first();
 
-        if (!$user || !Hash::check($credentials['password'], $user->password)) {
+        if (!$user || $user->suspended_at || !Hash::check($credentials['password'], $user->password)) {
             return response()->json([
                 'message' => 'Invalid credentials',
             ], 401);

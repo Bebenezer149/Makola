@@ -82,6 +82,9 @@ class OrderPlacement
             $seller = User::whereKey($products->first()->vendor_id)
                 ->lockForUpdate()
                 ->firstOrFail();
+            if ($seller->suspended_at) {
+                throw ValidationException::withMessages(['items' => 'This store is currently unavailable.']);
+            }
             $isCod = ($details['payment_method'] ?? 'MOMO') === 'CASH';
             $subtotal = 0.0;
             foreach ($requestedQuantities as $productId => $quantity) {

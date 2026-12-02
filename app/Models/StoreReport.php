@@ -4,6 +4,19 @@ namespace App\Models;
 
 use Illuminate\Database\Eloquent\Model;
 
+/**
+ * @property int $id
+ * @property int $vendor_id
+ * @property int|null $product_id
+ * @property string $type
+ * @property string $reason
+ * @property string $message
+ * @property string|null $contact
+ * @property string $status
+ * @property \Illuminate\Support\Carbon|null $created_at
+ * @property User|null $vendor
+ * @property Product|null $product
+ */
 class StoreReport extends Model
 {
     public const REPORT_REASONS = ['scam', 'counterfeit', 'prohibited_item', 'offensive', 'not_delivered', 'other'];

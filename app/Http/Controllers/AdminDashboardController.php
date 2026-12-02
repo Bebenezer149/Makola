@@ -1,0 +1,461 @@
+<?php
+
+namespace App\Http\Controllers;
+
+use App\Models\AdminAccount;
+use App\Models\AdminActivityLog;
+use App\Models\CodDebtTransaction;
+use App\Models\Order;
+use App\Models\Payment;
+use App\Models\Payout;
+use App\Models\PlatformVisit;
+use App\Models\StoreReport;
+use App\Models\User;
+use Illuminate\Http\Request;
+
+class AdminDashboardController extends Controller
+{
+    public function overview(Request $request)
+    {
+        $validated = $request->validate(['days' => ['sometimes', 'integer', 'in:7,30,90']]);
+        $days = (int) ($validated['days'] ?? 30);
+        $from = now()->subDays($days - 1)->startOfDay();
+
+        $onlineFees = Order::where('payment_method', 'MOMO')
+            ->where('created_at', '>=', $from)
+            ->whereHas('payments', fn ($query) => $query
+                ->where('payment_purpose', 'ORDER_TOTAL')
+                ->where('payment_status', 'PAID'))
+            ->sum('commission_amount');
+        $codFees = CodDebtTransaction::where('transaction_type', 'COD_COMMISSION')
+            ->where('created_at', '>=', $from)
+            ->sum('amount');
+        $payoutFees = Payout::where('payout_status', 'RELEASED')
+            ->where('updated_at', '>=', $from)
+            ->sum('service_fee');
+        $allTimeOnlineFees = Order::where('payment_method', 'MOMO')
+            ->whereHas('payments', fn ($query) => $query
+                ->where('payment_purpose', 'ORDER_TOTAL')
+                ->where('payment_status', 'PAID'))
+            ->sum('commission_amount');
+        $allTimeCodFees = CodDebtTransaction::where('transaction_type', 'COD_COMMISSION')->sum('amount');
+        $allTimePayoutFees = Payout::where('payout_status', 'RELEASED')->sum('service_fee');
+        $codDebtPayments = Payment::where('payment_purpose', 'COD_DEBT_PAYMENT')
+            ->where('payment_status', 'PAID')
+            ->where('updated_at', '>=', $from)
+            ->sum('amount');
+
+        $dailyVisitors = PlatformVisit::where('created_at', '>=', $from)
+            ->selectRaw('DATE(created_at) as day, COUNT(DISTINCT visitor_id) as visitors')
+            ->groupByRaw('DATE(created_at)')
+            ->orderByRaw('DATE(created_at)')
+            ->get()
+            ->map(fn ($row) => ['date' => $row->day, 'visitors' => (int) $row->visitors]);
+
+        return response()->json([
+            'period_days' => $days,
+            'visitors' => [
+                'unique' => (int) PlatformVisit::where('created_at', '>=', $from)->distinct('visitor_id')->count('visitor_id'),
+                'all_time_unique' => (int) PlatformVisit::distinct('visitor_id')->count('visitor_id'),
+                'events' => (int) PlatformVisit::where('created_at', '>=', $from)->count(),
+                'daily' => $dailyVisitors,
+            ],
+            'orders' => [
+                'total' => (int) Order::where('created_at', '>=', $from)->count(),
+                'all_time_total' => (int) Order::count(),
+                'paid' => (int) Order::where('payment_method', 'MOMO')->where('created_at', '>=', $from)->whereHas('payments', fn ($query) => $query
+                    ->where('payment_purpose', 'ORDER_TOTAL')
+                    ->where('payment_status', 'PAID'))->count(),
+                'cod_completed' => (int) Order::where('created_at', '>=', $from)->whereNotNull('cod_completed_at')->count(),
+            ],
+            'fees' => [
+                'online_buyer_fees_collected' => round((float) $onlineFees, 2),
+                'payment_on_delivery_commissions_accrued' => round((float) $codFees, 2),
+                'payout_fees_collected' => round((float) $payoutFees, 2),
+                'cod_debt_payments_collected' => round((float) $codDebtPayments, 2),
+                'commission_revenue' => round((float) $onlineFees + (float) $codFees + (float) $payoutFees, 2),
+                'all_time_commission_revenue' => round((float) $allTimeOnlineFees + (float) $allTimeCodFees + (float) $allTimePayoutFees, 2),
+            ],
+            'accounts' => [
+                'total' => (int) User::count(),
+                'sellers' => (int) User::where('role', 'SELLER')->count(),
+                'buyers' => (int) User::where('role', 'BUYER')->count(),
+                'suspended' => (int) User::whereNotNull('suspended_at')->count(),
+                'verified_sellers' => (int) User::where('role', 'SELLER')->where('id_verified', true)->count(),
+            ],
+            'reports' => [
+                'open' => (int) StoreReport::where('status', 'open')->count(),
+                'in_review' => (int) StoreReport::where('status', 'in_review')->count(),
+                'resolved' => (int) StoreReport::whereIn('status', ['resolved', 'closed'])->count(),
+            ],
+            'recent_activity' => AdminActivityLog::with('adminAccount.user:id,first_name,last_name,email')
+                ->latest('created_at')
+                ->limit(12)
+                ->get()
+                ->map(fn ($log) => [
+                    'id' => $log->id,
+                    'action' => $log->action,
+                    'subject_type' => $log->subject_type,
+                    'subject_id' => $log->subject_id,
+                    'details' => $log->details,
+                    'created_at' => $log->created_at,
+                    'admin' => $log->adminAccount ? [
+                        'name' => trim($log->adminAccount->user->first_name.' '.$log->adminAccount->user->last_name),
+                        'email' => $log->adminAccount->user->email,
+                        'role' => $log->adminAccount->role,
+                    ] : null,
+                ]),
+        ]);
+    }
+
+    public function users(Request $request)
+    {
+        $validated = $request->validate([
+            'search' => ['sometimes', 'string', 'max:100'],
+            'role' => ['sometimes', 'in:BUYER,SELLER'],
+            'status' => ['sometimes', 'in:active,suspended'],
+            'page' => ['sometimes', 'integer', 'min:1'],
+        ]);
+        $actor = $request->attributes->get('adminAccount');
+        if (! \in_array($actor->role, ['OWNER', 'ADMIN'], true)) {
+            return response()->json(['message' => 'You do not have permission to view account management.'], 403);
+        }
+
+        $users = User::query()
+            ->select(['id', 'first_name', 'last_name', 'business_name', 'email', 'phone_number', 'role', 'id_verified', 'suspended_at', 'created_at'])
+            ->with(['adminAccount:id,user_id'])
+            ->withCount('orders')
+            ->orderByDesc('created_at');
+        if (! empty($validated['search'])) {
+            $search = '%'.$validated['search'].'%';
+            $users->where(fn ($query) => $query
+                ->where('first_name', 'like', $search)
+                ->orWhere('last_name', 'like', $search)
+                ->orWhere('email', 'like', $search)
+                ->orWhere('business_name', 'like', $search)
+                ->orWhere('phone_number', 'like', $search));
+        }
+        if (! empty($validated['role'])) {
+            $users->where('role', $validated['role']);
+        }
+        if (($validated['status'] ?? null) === 'suspended') {
+            $users->whereNotNull('suspended_at');
+        } elseif (($validated['status'] ?? null) === 'active') {
+            $users->whereNull('suspended_at');
+        }
+
+        return response()->json($users->paginate(25));
+    }
+
+    public function setSuspension(Request $request, User $user)
+    {
+        $actor = $request->attributes->get('adminAccount');
+        if (! \in_array($actor->role, ['OWNER', 'ADMIN'], true)) {
+            return response()->json(['message' => 'You do not have permission to change account status.'], 403);
+        }
+
+        $validated = $request->validate([
+            'suspended' => ['required', 'boolean'],
+            'reason' => ['nullable', 'string', 'max:1000'],
+        ]);
+        if ($user->id === $request->user()->id || $user->adminAccount()->exists()) {
+            return response()->json(['message' => 'Administrator accounts cannot be suspended here.'], 422);
+        }
+        if ($validated['suspended'] && trim((string) ($validated['reason'] ?? '')) === '') {
+            return response()->json(['message' => 'Provide a reason when suspending an account.'], 422);
+        }
+
+        $user->forceFill([
+            'suspended_at' => $validated['suspended'] ? now() : null,
+            'suspension_reason' => $validated['suspended'] ? trim($validated['reason']) : null,
+        ])->save();
+        if ($validated['suspended']) {
+            $user->tokens()->delete();
+        }
+        $this->audit($actor, $validated['suspended'] ? 'account_suspended' : 'account_reinstated', 'user', $user->id, [
+            'reason' => $validated['suspended'] ? trim($validated['reason']) : null,
+        ]);
+
+        return response()->json(['message' => $validated['suspended'] ? 'Account suspended.' : 'Account reinstated.']);
+    }
+
+    public function setVerification(Request $request, User $user)
+    {
+        $actor = $request->attributes->get('adminAccount');
+        if (! \in_array($actor->role, ['OWNER', 'ADMIN'], true)) {
+            return response()->json(['message' => 'You do not have permission to verify accounts.'], 403);
+        }
+        $validated = $request->validate(['verified' => ['required', 'boolean']]);
+        if ($user->role !== 'SELLER') {
+            return response()->json(['message' => 'Only seller identity verification can be changed here.'], 422);
+        }
+
+        $user->forceFill(['id_verified' => $validated['verified']])->save();
+        $this->audit($actor, $validated['verified'] ? 'seller_verified' : 'seller_verification_revoked', 'user', $user->id);
+
+        return response()->json(['message' => $validated['verified'] ? 'Seller marked verified.' : 'Seller verification removed.']);
+    }
+
+    public function orders(Request $request)
+    {
+        if (! \in_array($request->attributes->get('adminAccount')->role, ['OWNER', 'ADMIN', 'SUPPORT'], true)) {
+            return response()->json(['message' => 'You do not have permission to view orders.'], 403);
+        }
+
+        $validated = $request->validate([
+            'search' => ['sometimes', 'string', 'max:100'],
+            'status' => ['sometimes', 'string', 'max:32'],
+            'page' => ['sometimes', 'integer', 'min:1'],
+        ]);
+        $orders = Order::with([
+            'buyer:id,first_name,last_name,email,phone_number',
+            'vendor:id,business_name,email,phone_number',
+            'Items.product:id,product_name',
+            'payments:id,order_id,amount,payment_method,payment_purpose,payment_status,reference,created_at',
+        ])->orderByDesc('created_at');
+        if (! empty($validated['status'])) {
+            $orders->where('status', $validated['status']);
+        }
+        if (! empty($validated['search'])) {
+            $search = '%'.$validated['search'].'%';
+            $orders->where(fn ($query) => $query
+                ->where('customer_name', 'like', $search)
+                ->orWhere('phone_number', 'like', $search)
+                ->orWhere('id', 'like', $search)
+                ->orWhereHas('buyer', fn ($buyer) => $buyer->where('email', 'like', $search))
+                ->orWhereHas('vendor', fn ($seller) => $seller->where('business_name', 'like', $search)));
+        }
+
+        return response()->json($orders->paginate(25)->through(fn ($order) => [
+            'id' => $order->id,
+            'status' => $order->status,
+            'customer_name' => $order->customer_name,
+            'phone_number' => $order->phone_number,
+            'delivery_to' => $order->delivery_to,
+            'additional_notes' => $order->additional_notes,
+            'subtotal_amount' => $order->subtotal_amount,
+            'commission_amount' => $order->commission_amount,
+            'total_amount' => $order->total_amount,
+            'payment_method' => $order->payment_method,
+            'created_at' => $order->created_at,
+            'buyer' => $order->buyer ? [
+                'id' => $order->buyer->id,
+                'first_name' => $order->buyer->first_name,
+                'last_name' => $order->buyer->last_name,
+                'email' => $order->buyer->email,
+                'phone_number' => $order->buyer->phone_number,
+            ] : null,
+            'vendor' => $order->vendor ? [
+                'id' => $order->vendor->id,
+                'business_name' => $order->vendor->business_name,
+                'email' => $order->vendor->email,
+                'phone_number' => $order->vendor->phone_number,
+            ] : null,
+            'items' => $order->Items->map(fn ($item) => [
+                'id' => $item->id,
+                'product_id' => $item->product_id,
+                'quantity' => $item->quantity,
+                'unit_price' => $item->unit_price,
+                'subtotal' => $item->subtotal,
+                'product' => $item->product ? [
+                    'product_name' => $item->product->product_name,
+                ] : null,
+            ]),
+            'payments' => $order->payments->map(fn ($payment) => [
+                'id' => $payment->id,
+                'amount' => $payment->amount,
+                'payment_method' => $payment->payment_method,
+                'payment_purpose' => $payment->payment_purpose,
+                'payment_status' => $payment->payment_status,
+                'reference' => $payment->reference,
+                'created_at' => $payment->created_at,
+            ]),
+        ]));
+    }
+
+    public function transactions(Request $request)
+    {
+        if (! \in_array($request->attributes->get('adminAccount')->role, ['OWNER', 'ADMIN'], true)) {
+            return response()->json(['message' => 'You do not have permission to view transactions.'], 403);
+        }
+
+        $validated = $request->validate([
+            'type' => ['sometimes', 'in:payments,payouts'],
+            'page' => ['sometimes', 'integer', 'min:1'],
+        ]);
+        $type = $validated['type'] ?? 'payments';
+
+        if ($type === 'payouts') {
+            $query = Payout::with('user:id,business_name,email')
+                ->select(['id', 'vendor_id', 'payout_amount', 'service_fee', 'transfer_amount', 'account_number', 'channel', 'payout_status', 'reference', 'created_at'])
+                ->orderByDesc('created_at');
+
+            return response()->json($query->paginate(25)->through(fn (Payout $payout) => [
+                'id' => $payout->id,
+                'type' => 'payout',
+                'seller' => $payout->user ? $payout->user->business_name : null,
+                'email' => $payout->user?->email,
+                'amount' => $payout->payout_amount,
+                'service_fee' => $payout->service_fee,
+                'transfer_amount' => $payout->transfer_amount,
+                'account_suffix' => substr((string) $payout->account_number, -4),
+                'channel' => $payout->channel,
+                'status' => $payout->payout_status,
+                'reference' => $payout->reference,
+                'created_at' => $payout->created_at,
+            ]));
+        }
+
+        $query = Payment::with([
+            'order:id,customer_name',
+            'user:id,business_name,email',
+        ])->select([
+            'id', 'order_id', 'vendor_id', 'amount', 'payment_method',
+            'payment_purpose', 'payment_status', 'reference', 'created_at',
+        ])->orderByDesc('created_at');
+
+        return response()->json($query->paginate(25)->through(fn (Payment $payment) => [
+            'id' => $payment->id,
+            'type' => 'payment',
+            'seller' => $payment->user?->business_name,
+            'email' => $payment->user?->email,
+            'order' => $payment->order?->customer_name,
+            'amount' => $payment->amount,
+            'method' => $payment->payment_method,
+            'purpose' => $payment->payment_purpose,
+            'status' => $payment->payment_status,
+            'reference' => $payment->reference,
+            'created_at' => $payment->created_at,
+        ]));
+    }
+
+    public function reports(Request $request)
+    {
+        if (! \in_array($request->attributes->get('adminAccount')->role, ['OWNER', 'ADMIN', 'SUPPORT'], true)) {
+            return response()->json(['message' => 'You do not have permission to view reports.'], 403);
+        }
+
+        $validated = $request->validate([
+            'status' => ['sometimes', 'in:open,in_review,resolved,closed'],
+            'page' => ['sometimes', 'integer', 'min:1'],
+        ]);
+        $reports = StoreReport::with([
+            'vendor:id,business_name,email,phone_number',
+            'product:id,product_name',
+        ])->orderByDesc('created_at');
+        if (! empty($validated['status'])) {
+            $reports->where('status', $validated['status']);
+        }
+
+        return response()->json($reports->paginate(25)->through(fn (StoreReport $report) => [
+            'id' => $report->id,
+            'reference' => $report->reference(),
+            'type' => $report->type,
+            'reason' => $report->reason,
+            'message' => $report->message,
+            'contact' => $report->contact,
+            'status' => $report->status,
+            'created_at' => $report->created_at,
+            'vendor' => $report->vendor ? [
+                'id' => $report->vendor->id,
+                'business_name' => $report->vendor->business_name,
+                'email' => $report->vendor->email,
+                'phone_number' => $report->vendor->phone_number,
+            ] : null,
+            'product' => $report->product?->product_name,
+        ]));
+    }
+
+    public function updateReport(Request $request, StoreReport $report)
+    {
+        $actor = $request->attributes->get('adminAccount');
+        if (! \in_array($actor->role, ['OWNER', 'ADMIN', 'SUPPORT'], true)) {
+            return response()->json(['message' => 'You do not have permission to update reports.'], 403);
+        }
+        $validated = $request->validate(['status' => ['required', 'in:open,in_review,resolved,closed']]);
+        $oldStatus = $report->status;
+        $report->update(['status' => $validated['status']]);
+        $this->audit($actor, 'report_status_changed', 'store_report', $report->id, [
+            'from' => $oldStatus,
+            'to' => $report->status,
+        ]);
+
+        return response()->json(['message' => 'Report status updated.', 'status' => $report->status]);
+    }
+
+    public function admins(Request $request)
+    {
+        if ($request->attributes->get('adminAccount')->role !== 'OWNER') {
+            return response()->json(['message' => 'Only the owner can manage administrators.'], 403);
+        }
+
+        $admins = AdminAccount::with('user:id,first_name,last_name,email,phone_number')
+            ->orderBy('role')
+            ->orderBy('id')
+            ->get()
+            ->map(fn ($admin) => [
+                'id' => $admin->id,
+                'role' => $admin->role,
+                'is_active' => $admin->is_active,
+                'created_at' => $admin->created_at,
+                'user' => [
+                    'id' => $admin->user->id,
+                    'name' => trim($admin->user->first_name.' '.$admin->user->last_name),
+                    'email' => $admin->user->email,
+                    'phone_number' => $admin->user->phone_number,
+                ],
+            ]);
+
+        return response()->json(['data' => $admins]);
+    }
+
+    public function setAdminStatus(Request $request, AdminAccount $adminAccount)
+    {
+        $actor = $request->attributes->get('adminAccount');
+        if ($actor->role !== 'OWNER') {
+            return response()->json(['message' => 'Only the owner can manage administrators.'], 403);
+        }
+        $validated = $request->validate(['active' => ['required', 'boolean']]);
+        if ($adminAccount->role === 'OWNER' || $adminAccount->id === $actor->id) {
+            return response()->json(['message' => 'The owner account cannot be disabled here.'], 422);
+        }
+
+        $adminAccount->update(['is_active' => $validated['active']]);
+        $adminAccount->user->tokens()->delete();
+        $this->audit($actor, $validated['active'] ? 'admin_activated' : 'admin_deactivated', 'admin_account', $adminAccount->id);
+
+        return response()->json(['message' => $validated['active'] ? 'Administrator activated.' : 'Administrator deactivated.']);
+    }
+
+    public function activity()
+    {
+        $logs = AdminActivityLog::with('adminAccount.user:id,first_name,last_name,email')
+            ->orderByDesc('created_at')
+            ->paginate(50);
+
+        return response()->json($logs->through(fn ($log) => [
+            'id' => $log->id,
+            'action' => $log->action,
+            'subject_type' => $log->subject_type,
+            'subject_id' => $log->subject_id,
+            'details' => $log->details,
+            'created_at' => $log->created_at,
+            'admin' => $log->adminAccount ? [
+                'name' => trim($log->adminAccount->user->first_name.' '.$log->adminAccount->user->last_name),
+                'email' => $log->adminAccount->user->email,
+                'role' => $log->adminAccount->role,
+            ] : null,
+        ]));
+    }
+
+    private function audit(AdminAccount $actor, string $action, string $subjectType, int $subjectId, array $details = []): void
+    {
+        AdminActivityLog::create([
+            'admin_account_id' => $actor->id,
+            'action' => $action,
+            'subject_type' => $subjectType,
+            'subject_id' => $subjectId,
+            'details' => $details ?: null,
+        ]);
+    }
+}

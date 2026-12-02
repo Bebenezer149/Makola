@@ -1,11 +1,14 @@
 <?php
 
 use App\Http\Controllers\AuthController;
+use App\Http\Controllers\AdminAuthController;
+use App\Http\Controllers\AdminDashboardController;
 use App\Http\Controllers\DashboardController;
 use App\Http\Controllers\ForgotPasswordController;
 use App\Http\Controllers\LedgerController;
 use App\Http\Controllers\MarketplaceController;
 use App\Http\Controllers\OrderController;
+use App\Http\Controllers\PlatformVisitController;
 use App\Http\Controllers\OtpController;
 use App\Http\Controllers\PaymentController;
 use App\Http\Controllers\PayoutController;
@@ -21,6 +24,32 @@ use App\Http\Controllers\TransactionsController;
 use App\Http\Controllers\WhatsAppController;
 use Illuminate\Support\Facades\Route;
 
+// ------------------------------- Platform administration -------------------------------
+
+Route::get('/admin/bootstrap/status', [AdminAuthController::class, 'bootstrapStatus'])->middleware('throttle:admin-bootstrap-status');
+Route::post('/admin/bootstrap', [AdminAuthController::class, 'startBootstrap'])->middleware('throttle:admin-bootstrap');
+Route::post('/admin/bootstrap/verify', [AdminAuthController::class, 'verifyBootstrap'])->middleware('throttle:admin-otp-verify');
+Route::post('/admin/login', [AdminAuthController::class, 'login'])->middleware('throttle:admin-login');
+Route::post('/admin/login/verify', [AdminAuthController::class, 'verifyLogin'])->middleware('throttle:admin-otp-verify');
+Route::post('/admin/invitations/verify', [AdminAuthController::class, 'verifyInvitation'])->middleware('throttle:admin-otp-verify');
+
+Route::middleware(['auth:sanctum', 'admin'])->prefix('admin')->group(function () {
+    Route::post('/logout', [AdminAuthController::class, 'logout']);
+    Route::get('/me', [AdminAuthController::class, 'me']);
+    Route::post('/invitations', [AdminAuthController::class, 'startInvitation'])->middleware('throttle:admin-invite');
+
+    Route::get('/overview', [AdminDashboardController::class, 'overview']);
+    Route::get('/users', [AdminDashboardController::class, 'users']);
+    Route::patch('/users/{user}/suspension', [AdminDashboardController::class, 'setSuspension']);
+    Route::patch('/users/{user}/verification', [AdminDashboardController::class, 'setVerification']);
+    Route::get('/orders', [AdminDashboardController::class, 'orders']);
+    Route::get('/transactions', [AdminDashboardController::class, 'transactions']);
+    Route::get('/reports', [AdminDashboardController::class, 'reports']);
+    Route::patch('/reports/{report}', [AdminDashboardController::class, 'updateReport']);
+    Route::get('/admins', [AdminDashboardController::class, 'admins']);
+    Route::patch('/admins/{adminAccount}/status', [AdminDashboardController::class, 'setAdminStatus']);
+    Route::get('/activity', [AdminDashboardController::class, 'activity']);
+});
 
 
 
@@ -121,6 +150,7 @@ Route::post('/verify-transaction', [OrderController::class, 'verifyTransactionTo
 // ----------------- Storefront analytics ----------------------------
 
 Route::post('/track', [StoreTrackingController::class, 'track'])->middleware('throttle:tracking');
+Route::post('/platform-visits', [PlatformVisitController::class, 'store'])->middleware('throttle:tracking');
 Route::get('/store-insights', [StoreInsightsController::class, 'show'])->middleware(['auth:sanctum', 'role:SELLER']);
 Route::post('/store-reports', [StoreReportController::class, 'store'])->middleware('throttle:reports');
 

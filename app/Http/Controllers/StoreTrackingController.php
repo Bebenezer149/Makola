@@ -40,7 +40,7 @@ class StoreTrackingController extends Controller
             'source' => ['nullable', 'string', 'max:64'],
         ]);
 
-        $vendor = User::where('link', $validated['store'])->first();
+        $vendor = User::where('link', $validated['store'])->whereNull('suspended_at')->first();
 
         if (! $vendor) {
             return response()->json(['message' => 'Store not found'], 404);

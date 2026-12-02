@@ -25,7 +25,12 @@ return Application::configure(basePath: dirname(__DIR__))
         );
         $middleware->alias([
             'role' => \App\Http\Middleware\EnsureUserHasRole::class,
+            'admin' => \App\Http\Middleware\EnsureAdminAccess::class,
         ]);
+        $middleware->appendToGroup(
+            'api',
+            \App\Http\Middleware\EnsureAccountIsNotSuspended::class
+        );
 
         // Ensure CORS headers are present even on error responses (500)
         $middleware->append(

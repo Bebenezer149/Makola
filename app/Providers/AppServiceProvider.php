@@ -31,6 +31,21 @@ class AppServiceProvider extends ServiceProvider
         RateLimiter::for('orders', fn (Request $request) => Limit::perMinute(20)->by($request->ip()));
         RateLimiter::for('reports', fn (Request $request) => Limit::perHour(5)->by($request->ip()));
         RateLimiter::for('tracking', fn (Request $request) => Limit::perMinute(60)->by($request->ip()));
+        RateLimiter::for('admin-login', fn (Request $request) => [
+            Limit::perMinutes(10, 3)->by($request->ip().'|'.strtolower((string) $request->input('email'))),
+            Limit::perHour(20)->by($request->ip()),
+        ]);
+        RateLimiter::for('admin-bootstrap-status', fn (Request $request) => Limit::perMinute(30)->by($request->ip()));
+        RateLimiter::for('admin-bootstrap', fn (Request $request) => [
+            Limit::perMinutes(10, 3)->by($request->ip().'|'.strtolower((string) $request->input('email'))),
+            Limit::perHour(10)->by($request->ip()),
+        ]);
+        RateLimiter::for('admin-invite', fn (Request $request) => [
+            Limit::perMinutes(10, 3)->by($request->ip().'|'.preg_replace('/\D+/', '', (string) $request->input('phone'))),
+            Limit::perHour(20)->by($request->ip()),
+        ]);
+        RateLimiter::for('admin-otp-verify', fn (Request $request) => Limit::perMinute(10)
+            ->by($request->ip().'|'.(string) $request->input('challenge_id')));
         RateLimiter::for('otp-send', fn (Request $request) => [
             Limit::perMinutes(10, 3)->by('phone|'.(string) $request->input('phone')),
             Limit::perHour(20)->by('ip|'.$request->ip()),

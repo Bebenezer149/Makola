@@ -11,6 +11,20 @@ use Illuminate\Database\Eloquent\Factories\HasFactory;
 use Illuminate\Foundation\Auth\User as Authenticatable;
 use Illuminate\Notifications\Notifiable;
 
+/**
+ * @property int $id
+ * @property string $first_name
+ * @property string $last_name
+ * @property string $business_name
+ * @property string $phone_number
+ * @property string $email
+ * @property string $password
+ * @property string $role
+ * @property bool $id_verified
+ * @property \Illuminate\Support\Carbon|null $suspended_at
+ * @property string|null $suspension_reason
+ * @property AdminAccount|null $adminAccount
+ */
 class User extends Authenticatable
 {
     /** @use HasFactory<UserFactory> */
@@ -38,6 +52,7 @@ class User extends Authenticatable
         'link',
         'email',
         'password',
+        'suspension_reason',
     ];
 
     /**
@@ -65,6 +80,7 @@ class User extends Authenticatable
             'cod_debt_balance' => 'decimal:2',
             'cod_reserved_commission' => 'decimal:2',
             'cod_debt_payment_reserved' => 'decimal:2',
+            'suspended_at' => 'datetime',
         ];
     }
 
@@ -97,6 +113,11 @@ class User extends Authenticatable
     public function codDebtTransactions()
     {
         return $this->hasMany(CodDebtTransaction::class, 'vendor_id');
+    }
+
+    public function adminAccount()
+    {
+        return $this->hasOne(AdminAccount::class);
     }
     
 }

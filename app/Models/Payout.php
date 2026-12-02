@@ -4,6 +4,20 @@ namespace App\Models;
 
 use Illuminate\Database\Eloquent\Model;
 
+/**
+ * @property int $id
+ * @property int $vendor_id
+ * @property float|string $payout_amount
+ * @property float|string $service_fee
+ * @property float|string $transfer_amount
+ * @property string $account_number
+ * @property string $channel
+ * @property string $payout_status
+ * @property string|null $reference
+ * @property \Illuminate\Support\Carbon|null $created_at
+ * @property \Illuminate\Support\Carbon|null $updated_at
+ * @property User|null $user
+ */
 class Payout extends Model
 {
     //
