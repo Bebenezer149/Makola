@@ -8,6 +8,7 @@ use App\Http\Controllers\ForgotPasswordController;
 use App\Http\Controllers\LedgerController;
 use App\Http\Controllers\MarketplaceController;
 use App\Http\Controllers\OrderController;
+use App\Http\Controllers\ProductReviewController;
 use App\Http\Controllers\PlatformVisitController;
 use App\Http\Controllers\OtpController;
 use App\Http\Controllers\PaymentController;
@@ -19,6 +20,7 @@ use App\Http\Controllers\SharedCartController;
 use App\Http\Controllers\StoreInsightsController;
 use App\Http\Controllers\StoreReportController;
 use App\Http\Controllers\StoreReviewController;
+use App\Http\Controllers\SellerReportController;
 use App\Http\Controllers\StoreTrackingController;
 use App\Http\Controllers\TransactionsController;
 use App\Http\Controllers\WhatsAppController;
@@ -102,6 +104,7 @@ Route::middleware(['auth:sanctum', 'role:SELLER'])->group(function () {
 // --------------------------------Dashboard Routes--------------------------------------------
 Route::middleware(['auth:sanctum', 'role:SELLER'])->group(function () {
     Route::get('/dashboard', [DashboardController::class, 'Dashboard']);
+    Route::post('/seller/reports', [SellerReportController::class, 'store'])->middleware('throttle:reports');
 });
 
 // Reset password Endpoint Test
@@ -164,3 +167,5 @@ Route::post('/shared-carts/{token}/checkout', [SharedCartController::class, 'che
 
 Route::post('/reviews', [StoreReviewController::class, 'store'])->middleware('throttle:reports');
 Route::get('/stores/{store}/reviews', [StoreReviewController::class, 'index']);
+Route::post('/product-reviews', [ProductReviewController::class, 'store'])->middleware('throttle:reports');
+Route::get('/products/{product}/reviews', [ProductReviewController::class, 'index']);

@@ -36,4 +36,9 @@ class Product extends Model
     public function product_image(){
         return $this->hasMany(Product_image::class, 'product_id');
     }
+
+    public function reviews()
+    {
+        return $this->hasMany(ProductReview::class);
+    }
 }

@@ -6,6 +6,7 @@ use App\Models\Order;
 use App\Models\OrderItem;
 use App\Models\Payment;
 use App\Models\Product;
+use App\Models\ProductReview;
 use App\Models\StoreReview;
 use App\Models\User;
 use Illuminate\Foundation\Testing\RefreshDatabase;
@@ -74,6 +75,62 @@ class StoreReviewTest extends TestCase
 
         $this->getJson('/api/show-products?link=review-store')->assertJsonPath('rating.average', 4.7);
         $this->getJson('/api/stores/missing/reviews')->assertNotFound();
+    }
+
+    public function test_buyer_can_review_a_purchased_product_after_delivery_and_update_it(): void
+    {
+        $vendor = $this->createVendor();
+        $order = $this->paidOrder($vendor, 'DELIVERED', 'PRODUCT01', 'Akosua Boatemaa Owusu');
+        $item = $order->Items()->first();
+
+        $this->postJson('/api/product-reviews', [
+            'token' => 'PRODUCT01',
+            'order_item_id' => $item->id,
+            'rating' => 3,
+            'comment' => 'Good quality and true to size.',
+        ])->assertCreated()
+            ->assertJsonPath('review.rating', 3)
+            ->assertJsonPath('review.reviewer_name', 'Akosua O.');
+
+        $this->postJson('/api/product-reviews', [
+            'token' => 'PRODUCT01',
+            'order_item_id' => $item->id,
+            'rating' => 5,
+            'comment' => '',
+        ])->assertOk()
+            ->assertJsonPath('review.rating', 5)
+            ->assertJsonPath('review.comment', null);
+
+        $this->assertSame(1, ProductReview::count());
+        $this->getJson('/api/products/'.$item->product_id.'/reviews')
+            ->assertOk()
+            ->assertJsonPath('summary.average', 5)
+            ->assertJsonPath('summary.count', 1)
+            ->assertJsonCount(1, 'reviews');
+        $this->getJson('/api/order-confirmation?token=PRODUCT01')
+            ->assertJsonPath('product_reviews.'.$item->id.'.rating', 5);
+    }
+
+    public function test_product_reviews_require_a_delivered_paid_order_item(): void
+    {
+        $vendor = $this->createVendor();
+        $order = $this->paidOrder($vendor, 'CONFIRMED', 'NOTDELIV1');
+        $item = $order->Items()->first();
+
+        $this->postJson('/api/product-reviews', [
+            'token' => 'NOTDELIV1',
+            'order_item_id' => $item->id,
+            'rating' => 5,
+        ])->assertUnprocessable();
+        $order->update(['status' => 'DELIVERED']);
+        $otherOrder = $this->paidOrder($vendor, 'DELIVERED', 'OTHERORD1');
+        $this->postJson('/api/product-reviews', [
+            'token' => 'NOTDELIV1',
+            'order_item_id' => $otherOrder->Items()->first()->id,
+            'rating' => 5,
+        ])->assertNotFound();
+
+        $this->assertSame(0, ProductReview::count());
     }
 
     private function createVendor(): User

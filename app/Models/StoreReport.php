@@ -3,6 +3,7 @@
 namespace App\Models;
 
 use Illuminate\Database\Eloquent\Model;
+use Illuminate\Support\Carbon;
 
 /**
  * @property int $id
@@ -13,7 +14,7 @@ use Illuminate\Database\Eloquent\Model;
  * @property string $message
  * @property string|null $contact
  * @property string $status
- * @property \Illuminate\Support\Carbon|null $created_at
+ * @property Carbon|null $created_at
  * @property User|null $vendor
  * @property Product|null $product
  */
@@ -22,6 +23,8 @@ class StoreReport extends Model
     public const REPORT_REASONS = ['scam', 'counterfeit', 'prohibited_item', 'offensive', 'not_delivered', 'other'];
 
     public const SUPPORT_TOPICS = ['order', 'payment', 'delivery', 'refund', 'other'];
+
+    public const SELLER_REPORT_REASONS = ['account', 'products', 'orders', 'payments', 'technical', 'other'];
 
     protected $fillable = [
         'vendor_id',
@@ -45,6 +48,8 @@ class StoreReport extends Model
 
     public function reference(): string
     {
-        return sprintf('BS-%s-%05d', $this->type === 'report' ? 'R' : 'S', $this->id);
+        $prefix = $this->type === 'report' || $this->type === 'seller_report' ? 'R' : 'S';
+
+        return sprintf('BS-%s-%05d', $prefix, $this->id);
     }
 }

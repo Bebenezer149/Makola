@@ -7,6 +7,7 @@ use App\Models\Order;
 use App\Models\OrderItem;
 use App\Models\Payment;
 use App\Models\Product;
+use App\Models\ProductReview;
 use App\Models\StoreReview;
 use App\Models\User;
 use App\Services\CodDebtService;
@@ -491,12 +492,21 @@ class OrderController extends Controller
 
         if ($order) {
             $review = StoreReview::where('order_id', $order->id)->first(['rating', 'comment', 'updated_at']);
+            $productReviews = ProductReview::whereIn('order_item_id', $order->Items->pluck('id'))
+                ->get(['order_item_id', 'rating', 'comment'])
+                ->mapWithKeys(fn (ProductReview $productReview) => [
+                    $productReview->order_item_id => [
+                        'rating' => $productReview->rating,
+                        'comment' => $productReview->comment,
+                    ],
+                ]);
 
             $store = User::find($order->vendor_id, ['business_name', 'link']);
 
             return response()->json([
                 'order' => $order,
                 'review' => $review,
+                'product_reviews' => $productReviews,
                 'store' => $store ? ['name' => $store->business_name, 'link' => $store->link] : null,
             ]);
         }
