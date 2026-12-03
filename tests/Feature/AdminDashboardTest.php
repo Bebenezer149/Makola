@@ -141,6 +141,43 @@ class AdminDashboardTest extends TestCase
         ]);
     }
 
+    public function test_admin_user_list_shows_store_links_and_exports_all_matching_accounts_as_csv(): void
+    {
+        $owner = $this->createUser('SELLER', 'owner@example.com');
+        AdminAccount::create(['user_id' => $owner->id, 'role' => 'OWNER']);
+        $seller = $this->createUser('SELLER', 'ama@example.com');
+        $seller->forceFill([
+            'first_name' => 'Ama',
+            'last_name' => 'Mensah',
+            'business_name' => 'Ama Textiles',
+            'phone_number' => '0241234567',
+            'link' => 'ama-textiles',
+        ])->save();
+        $buyer = $this->createUser('BUYER', 'buyer@example.com');
+        $token = $owner->createToken('admin-dashboard', ['admin'])->plainTextToken;
+
+        $users = $this->withToken($token)->getJson('/api/admin/users?search=Ama')
+            ->assertOk();
+        $sellerRow = collect($users->json('data'))->firstWhere('id', $seller->id);
+
+        $this->assertSame('Ama', $sellerRow['first_name']);
+        $this->assertSame('Mensah', $sellerRow['last_name']);
+        $this->assertSame('Ama Textiles', $sellerRow['business_name']);
+        $this->assertSame('0241234567', $sellerRow['phone_number']);
+        $this->assertSame('ama-textiles', $sellerRow['link']);
+        $this->assertNull(collect($users->json('data'))->firstWhere('id', $buyer->id));
+
+        $export = $this->withToken($token)->get('/api/admin/users/export?search=Ama')
+            ->assertOk()
+            ->assertHeader('content-type', 'text/csv; charset=UTF-8');
+        $csv = $export->streamedContent();
+
+        $this->assertStringContainsString('Ama Textiles', $csv);
+        $this->assertStringContainsString('0241234567', $csv);
+        $this->assertStringContainsString(rtrim((string) config('app.frontend_url'), '/').'/store/ama-textiles', $csv);
+        $this->assertStringNotContainsString('buyer@example.com', $csv);
+    }
+
     public function test_owner_can_onboard_an_existing_account_after_phone_otp_verification(): void
     {
         $owner = $this->createUser('SELLER', 'owner@example.com');

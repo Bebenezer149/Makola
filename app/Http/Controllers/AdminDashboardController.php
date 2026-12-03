@@ -11,6 +11,7 @@ use App\Models\Payout;
 use App\Models\PlatformVisit;
 use App\Models\StoreReport;
 use App\Models\User;
+use Illuminate\Database\Eloquent\Builder;
 use Illuminate\Http\Request;
 
 class AdminDashboardController extends Controller
@@ -121,13 +122,66 @@ class AdminDashboardController extends Controller
             return response()->json(['message' => 'You do not have permission to view account management.'], 403);
         }
 
+        $users = $this->usersQuery($validated);
+
+        return response()->json($users->paginate(25));
+    }
+
+    public function exportUsers(Request $request)
+    {
+        $validated = $request->validate([
+            'search' => ['sometimes', 'string', 'max:100'],
+            'role' => ['sometimes', 'in:BUYER,SELLER'],
+            'status' => ['sometimes', 'in:active,suspended'],
+        ]);
+        $actor = $request->attributes->get('adminAccount');
+        if (! \in_array($actor->role, ['OWNER', 'ADMIN'], true)) {
+            return response()->json(['message' => 'You do not have permission to export accounts.'], 403);
+        }
+
+        $users = $this->usersQuery($validated);
+        $filename = 'bluespace-users-'.now()->format('Ymd-His').'.csv';
+
+        return response()->streamDownload(function () use ($users) {
+            $output = fopen('php://output', 'w');
+            fwrite($output, "\xEF\xBB\xBF");
+            fputcsv($output, ['ID', 'First name', 'Last name', 'Email', 'Business name', 'Phone number', 'Role', 'Store URL']);
+
+            $users->chunk(500, function ($batch) use ($output) {
+                foreach ($batch as $user) {
+                    $storeUrl = $user->role === 'SELLER' && $user->link
+                        ? rtrim((string) config('app.frontend_url'), '/').'/store/'.rawurlencode($user->link)
+                        : '';
+
+                    fputcsv($output, array_map(
+                        fn ($value) => $this->spreadsheetSafeValue((string) ($value ?? '')),
+                        [
+                            $user->id,
+                            $user->first_name,
+                            $user->last_name,
+                            $user->email,
+                            $user->business_name,
+                            $user->phone_number,
+                            $user->role,
+                            $storeUrl,
+                        ],
+                    ));
+                }
+            });
+
+            fclose($output);
+        }, $filename, ['Content-Type' => 'text/csv; charset=UTF-8']);
+    }
+
+    private function usersQuery(array $filters): Builder
+    {
         $users = User::query()
-            ->select(['id', 'first_name', 'last_name', 'business_name', 'email', 'phone_number', 'role', 'id_verified', 'suspended_at', 'created_at'])
+            ->select(['id', 'first_name', 'last_name', 'business_name', 'email', 'phone_number', 'role', 'link', 'id_verified', 'suspended_at', 'created_at'])
             ->with(['adminAccount:id,user_id'])
             ->withCount('orders')
             ->orderByDesc('created_at');
-        if (! empty($validated['search'])) {
-            $search = '%'.$validated['search'].'%';
+        if (! empty($filters['search'])) {
+            $search = '%'.$filters['search'].'%';
             $users->where(fn ($query) => $query
                 ->where('first_name', 'like', $search)
                 ->orWhere('last_name', 'like', $search)
@@ -135,16 +189,21 @@ class AdminDashboardController extends Controller
                 ->orWhere('business_name', 'like', $search)
                 ->orWhere('phone_number', 'like', $search));
         }
-        if (! empty($validated['role'])) {
-            $users->where('role', $validated['role']);
+        if (! empty($filters['role'])) {
+            $users->where('role', $filters['role']);
         }
-        if (($validated['status'] ?? null) === 'suspended') {
+        if (($filters['status'] ?? null) === 'suspended') {
             $users->whereNotNull('suspended_at');
-        } elseif (($validated['status'] ?? null) === 'active') {
+        } elseif (($filters['status'] ?? null) === 'active') {
             $users->whereNull('suspended_at');
         }
 
-        return response()->json($users->paginate(25));
+        return $users;
+    }
+
+    private function spreadsheetSafeValue(string $value): string
+    {
+        return preg_match('/^[\x00-\x20]*[=+\-@]/', $value) === 1 ? "'".$value : $value;
     }
 
     public function setSuspension(Request $request, User $user)

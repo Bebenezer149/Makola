@@ -42,6 +42,7 @@ Route::middleware(['auth:sanctum', 'admin'])->prefix('admin')->group(function ()
 
     Route::get('/overview', [AdminDashboardController::class, 'overview']);
     Route::get('/users', [AdminDashboardController::class, 'users']);
+    Route::get('/users/export', [AdminDashboardController::class, 'exportUsers']);
     Route::patch('/users/{user}/suspension', [AdminDashboardController::class, 'setSuspension']);
     Route::patch('/users/{user}/verification', [AdminDashboardController::class, 'setVerification']);
     Route::get('/orders', [AdminDashboardController::class, 'orders']);
