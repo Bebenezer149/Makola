@@ -23,7 +23,10 @@ class StoreReviewController extends Controller
             'comment' => ['nullable', 'string', 'max:1000'],
         ]);
 
-        $order = Order::paid()->where('order_confirmation_token', $validated['token'])->first();
+        $order = Order::paid()
+            ->where('order_confirmation_token', $validated['token'])
+            ->where('buyer_id', $request->user()->id)
+            ->first();
         if (! $order) {
             return response()->json(['message' => 'We could not find this order.'], 404);
         }

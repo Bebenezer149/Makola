@@ -46,7 +46,7 @@ return [
     
    ],
    'moolre'=>[
-    'api_url'=>env('MOOLRE_BASE_URL', 'https://api.moolre.com'),
+    'api_url'=>env('MOOLRE_BASE_URL'),
     'api_user'=>env('MOOLRE_API_USER', 'bluespace0fficial'),
     'api_vaskey'=>env('MOOLRE_API_VASKEY'),
     'public_key'=>env('X-API-PUBKEY'),

@@ -67,6 +67,7 @@ Route::middleware(['auth:sanctum', 'role:BUYER'])->prefix('buyer')->group(functi
     Route::post('/orders', [OrderController::class, 'createBuyerOrder'])->middleware('throttle:orders');
     Route::get('/orders', [OrderController::class, 'fetchBuyerOrders']);
     Route::get('/orders/{order}/handoff-code', [OrderController::class, 'getBuyerHandoffCode']);
+    Route::post('/orders/{order}/confirmation-link', [OrderController::class, 'getBuyerConfirmationLink'])->middleware('throttle:orders');
 });
 
 
@@ -89,7 +90,7 @@ Route::middleware(['auth:sanctum', 'role:SELLER'])->group(function () {
 
 // -------------------------------------Order Routes-----------------------------------------------
 Route::post('/create-order', [OrderController::class, 'createOrder'])->middleware(['auth:sanctum', 'role:BUYER', 'throttle:orders']);
-Route::post('/delivered',[OrderController::class, 'getTokenAndUpdateStatus'])->middleware('throttle:orders');
+Route::post('/delivered', [OrderController::class, 'getTokenAndUpdateStatus'])->middleware(['auth:sanctum', 'role:BUYER', 'throttle:orders']);
 
 Route::middleware(['auth:sanctum', 'role:SELLER'])->group(function () {
     Route::get('/orders', [OrderController::class, 'fetchOrders']);
@@ -166,7 +167,7 @@ Route::post('/shared-carts/{token}/checkout', [SharedCartController::class, 'che
 
 // ----------------- Seller ratings ----------------------------
 
-Route::post('/reviews', [StoreReviewController::class, 'store'])->middleware('throttle:reports');
+Route::post('/reviews', [StoreReviewController::class, 'store'])->middleware(['auth:sanctum', 'role:BUYER', 'throttle:reports']);
 Route::get('/stores/{store}/reviews', [StoreReviewController::class, 'index']);
-Route::post('/product-reviews', [ProductReviewController::class, 'store'])->middleware('throttle:reports');
+Route::post('/product-reviews', [ProductReviewController::class, 'store'])->middleware(['auth:sanctum', 'role:BUYER', 'throttle:reports']);
 Route::get('/products/{product}/reviews', [ProductReviewController::class, 'index']);

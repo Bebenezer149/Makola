@@ -23,6 +23,7 @@ class ProductReviewController extends Controller
 
         $order = Order::paid()
             ->where('order_confirmation_token', $validated['token'])
+            ->where('buyer_id', $request->user()->id)
             ->first();
 
         if (! $order) {

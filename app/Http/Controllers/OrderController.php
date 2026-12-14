@@ -99,6 +99,38 @@ class OrderController extends Controller
        ]);
     }
 
+    public function getBuyerConfirmationLink(Request $request, Order $order)
+    {
+        $order = DB::transaction(function () use ($request, $order) {
+            $lockedOrder = Order::whereKey($order->id)
+                ->where('buyer_id', $request->user()->id)
+                ->lockForUpdate()
+                ->firstOrFail();
+
+            if ($lockedOrder->payment_method !== 'MOMO'
+                || $lockedOrder->status !== 'CONFIRMED'
+                || ! $lockedOrder->payments()->where('payment_status', 'PAID')->exists()) {
+                throw ValidationException::withMessages([
+                    'order' => 'A delivery confirmation link is only available for confirmed, paid Mobile Money orders.',
+                ]);
+            }
+
+            if (! $lockedOrder->order_confirmation_token || $lockedOrder->is_token_expired) {
+                $lockedOrder->update([
+                    'order_confirmation_token' => Str::random(48),
+                    'is_token_expired' => false,
+                ]);
+            }
+
+            return $lockedOrder->fresh();
+        }, 3);
+
+        return response()->json([
+            'confirmation_url' => rtrim((string) config('app.frontend_url'), '/')
+                .'/confirm-order/'.$order->order_confirmation_token,
+        ]);
+    }
+
     public function getBuyerHandoffCode(Request $request, Order $order)
     {
         if ((int) $order->buyer_id !== (int) $request->user()->id) {
@@ -431,8 +463,9 @@ class OrderController extends Controller
             return response()->json(['message' => "Couldn't update order"], 422);
         }
 
-        [$foundOrder, $ledger] = DB::transaction(function () use ($validated) {
+        [$foundOrder, $ledger] = DB::transaction(function () use ($validated, $request) {
             $foundOrder = Order::where('order_confirmation_token', $validated['token'])
+                ->where('buyer_id', $request->user()->id)
                 ->lockForUpdate()
                 ->first();
 
@@ -487,12 +520,18 @@ class OrderController extends Controller
         $token = $request->query('token');
 
         $order = is_string($token) && $token !== ''
-            ? Order::where('order_confirmation_token', $token)->with('Items.product')->first()
+            ? Order::where('order_confirmation_token', $token)
+                ->where('is_token_expired', false)
+                ->with('Items.product:id,product_name')
+                ->first()
             : null;
 
         if ($order) {
-            $review = StoreReview::where('order_id', $order->id)->first(['rating', 'comment', 'updated_at']);
+            $review = StoreReview::visible()
+                ->where('order_id', $order->id)
+                ->first(['rating', 'comment', 'updated_at']);
             $productReviews = ProductReview::whereIn('order_item_id', $order->Items->pluck('id'))
+                ->visible()
                 ->get(['order_item_id', 'rating', 'comment'])
                 ->mapWithKeys(fn (ProductReview $productReview) => [
                     $productReview->order_item_id => [
@@ -503,8 +542,22 @@ class OrderController extends Controller
 
             $store = User::find($order->vendor_id, ['business_name', 'link']);
 
+            $publicOrder = [
+                'id' => $order->id,
+                'status' => $order->status,
+                'created_at' => $order->created_at,
+                'total_amount' => $order->total_amount,
+                'items' => $order->Items->map(fn (OrderItem $item) => [
+                    'id' => $item->id,
+                    'quantity' => $item->quantity,
+                    'product' => $item->product ? [
+                        'product_name' => $item->product->product_name,
+                    ] : null,
+                ])->values(),
+            ];
+
             return response()->json([
-                'order' => $order,
+                'order' => $publicOrder,
                 'review' => $review,
                 'product_reviews' => $productReviews,
                 'store' => $store ? ['name' => $store->business_name, 'link' => $store->link] : null,
