@@ -105,10 +105,18 @@ class AuthController extends Controller
 
         if ($user->role === 'BUYER') {
             $rules['business_name'] = 'prohibited';
+            $rules['store_type'] = 'prohibited';
+            $rules['business_location'] = 'prohibited';
+            $rules['business_latitude'] = 'prohibited';
+            $rules['business_longitude'] = 'prohibited';
             $rules['profile_picture'] = 'prohibited';
             $rules['banner'] = 'prohibited';
         } else {
             $rules['business_name'] = 'nullable|string|max:255';
+            $rules['store_type'] = 'sometimes|required|in:ENTERPRISE,MICRO_STORE';
+            $rules['business_location'] = 'nullable|string|max:500';
+            $rules['business_latitude'] = 'nullable|numeric|between:-90,90';
+            $rules['business_longitude'] = 'nullable|numeric|between:-180,180';
             $rules['profile_picture'] = 'nullable|url|max:2048';
             $rules['banner'] = 'nullable|url|max:2048';
         }

@@ -43,10 +43,12 @@ class OrderController extends Controller
             'phone_number' => 'required|string|max:255',
             'delivery_to' => 'required|string|max:255',
             'payment_method' => 'sometimes|required|string|in:MOMO,CASH',
+            'store_id' => 'sometimes|required|integer|exists:users,id',
             'additional_notes' => 'nullable|string|max:1000',
             'items' => 'required|array|min:1|max:100',
             'items.*.product_id' => 'required|integer|exists:products,id',
             'items.*.quantity' => 'required|integer|min:1',
+            'items.*.reseller_listing_id' => 'sometimes|nullable|integer|exists:reseller_product_listings,id',
         ]);
 
         [$response] = app(OrderPlacement::class)->placeAndPay($validated, $validated['items'], $buyer);
@@ -499,11 +501,36 @@ class OrderController extends Controller
             }
 
             $foundOrder->update(['status' => 'DELIVERED']);
-            app(CodDebtService::class)->applyOnlineEarnings(
-                (int) $foundOrder->vendor_id,
-                (float) $foundOrder->subtotal_amount,
-                (int) $foundOrder->id,
-            );
+            $resellerItems = OrderItem::where('order_id', $foundOrder->id)
+                ->whereNotNull('wholesale_unit_price')->get();
+            if ($resellerItems->isEmpty()) {
+                app(CodDebtService::class)->applyOnlineEarnings(
+                    (int) $foundOrder->vendor_id,
+                    (float) $foundOrder->subtotal_amount,
+                    (int) $foundOrder->id,
+                );
+            } else {
+                $earnings = [];
+                foreach ($resellerItems as $item) {
+                    $enterpriseShare = round((float) $item->wholesale_unit_price * $item->quantity, 2);
+                    $resellerShare = round((float) $item->reseller_margin * $item->quantity, 2);
+                    $earnings[$item->source_vendor_id] = ($earnings[$item->source_vendor_id] ?? 0) + $enterpriseShare;
+                    $earnings[$foundOrder->vendor_id] = ($earnings[$foundOrder->vendor_id] ?? 0) + $resellerShare;
+                }
+                $directSales = (float) OrderItem::where('order_id', $foundOrder->id)
+                    ->whereNull('wholesale_unit_price')->sum('subtotal');
+                $earnings[$foundOrder->vendor_id] = ($earnings[$foundOrder->vendor_id] ?? 0) + $directSales;
+                foreach ($earnings as $sellerId => $amount) {
+                    if ($amount > 0) {
+                        app(CodDebtService::class)->applyOnlineEarnings(
+                            (int) $sellerId,
+                            (float) $amount,
+                            (int) $foundOrder->id,
+                            '-'.$sellerId,
+                        );
+                    }
+                }
+            }
 
             return [$foundOrder, Ledger::where('vendor_id', $foundOrder->vendor_id)->first()];
         });

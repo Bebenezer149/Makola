@@ -4,6 +4,8 @@ namespace App\Http\Controllers;
 
 use App\Models\Product;
 use App\Models\User;
+use App\Models\ResellerApplication;
+use App\Models\ResellerProductListing;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Validation\Rule;
@@ -110,6 +112,9 @@ class ProductController extends Controller
 
         $product = DB::transaction(function () use ($product, $validated, $hasImages, $imageUrls) {
             $product->update($validated);
+            ResellerProductListing::where('product_id', $product->id)
+                ->where('reseller_price', '<', $product->price)
+                ->update(['is_active' => false]);
 
             if ($hasImages) {
                 $product->product_image()->delete();
@@ -157,21 +162,44 @@ class ProductController extends Controller
 
         $vendor = User::where('link', $link)->whereNull('suspended_at')->firstOrFail();
 
-        $foundProduct = Product::with('product_image')
+        $ownedProducts = Product::with('product_image')
             ->where('vendor_id', $vendor->id)
             ->get();
+        $approvedEnterpriseIds = ResellerApplication::where('reseller_id', $vendor->id)
+            ->where('status', 'APPROVED')->pluck('enterprise_id');
+        $resellerProducts = $vendor->store_type === 'MICRO_STORE' ? ResellerProductListing::with('product.product_image')
+            ->where('reseller_id', $vendor->id)
+            ->where('is_active', true)
+            ->whereIn('product_id', Product::whereIn('vendor_id', $approvedEnterpriseIds)
+                ->whereHas('user', fn ($query) => $query->where('store_type', 'ENTERPRISE')->whereNull('suspended_at'))
+                ->where('status', 'AVAILABLE')->where('quantity', '>', 0)->select('id'))
+            ->get()
+            ->map(function (ResellerProductListing $listing) {
+                $product = $listing->product;
+                if (! $product) return null;
+                $product->setAttribute('reseller_listing_id', $listing->id);
+                $product->setAttribute('price', $listing->reseller_price);
+                $product->setAttribute('vendor_id', null);
+                return $product;
+            })->filter() : collect();
+        $foundProduct = $ownedProducts->concat($resellerProducts)->values();
         $codEligible = app(\App\Services\CodDebtService::class)->isEligible($vendor);
 
         return response()->json([
             'message' => 'products retrieved successfully',
             'products' => $foundProduct,
             'business_name' => $vendor->business_name,
+            'store_id' => $vendor->id,
+            'store_type' => $vendor->store_type,
+            'business_location' => $vendor->business_location,
+            'business_latitude' => $vendor->business_latitude,
+            'business_longitude' => $vendor->business_longitude,
             'phone_number' => $vendor->phone_number,
             'email' => $vendor->email,
             'profile_picture' => $vendor->profile_picture,
             'banner' => $vendor->banner,
             'rating' => \App\Models\StoreReview::summaryFor($vendor->id),
-            'cod_available' => $codEligible
+            'cod_available' => $resellerProducts->isEmpty() && $codEligible
                 && abs(min(0, (float) $vendor->cod_debt_balance))
                     + (float) $vendor->cod_reserved_commission
                     < \App\Services\CodDebtService::COD_PAUSE_THRESHOLD,

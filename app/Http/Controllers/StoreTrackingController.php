@@ -4,8 +4,10 @@ namespace App\Http\Controllers;
 
 use App\Models\Product;
 use App\Models\StoreEvent;
+use App\Models\ResellerProductListing;
 use App\Models\User;
 use Illuminate\Http\Request;
+use Illuminate\Support\Facades\DB;
 use Illuminate\Validation\Rule;
 use Illuminate\Validation\ValidationException;
 
@@ -53,9 +55,29 @@ class StoreTrackingController extends Controller
 
         $productId = $validated['product_id'] ?? null;
 
-        if ($productId !== null
-            && ! Product::whereKey($productId)->where('vendor_id', $vendor->id)->exists()) {
-            throw ValidationException::withMessages(['product_id' => 'Unknown product for this store.']);
+        if ($productId !== null) {
+            $isOwnedProduct = Product::whereKey($productId)->where('vendor_id', $vendor->id)->exists();
+            $isResellerProduct = $vendor->store_type === 'MICRO_STORE'
+                && ResellerProductListing::where('reseller_id', $vendor->id)
+                    ->where('product_id', $productId)
+                    ->where('is_active', true)
+                    ->whereHas('product', fn ($query) => $query
+                        ->where('status', 'AVAILABLE')
+                        ->where('quantity', '>', 0)
+                        ->whereHas('user', fn ($user) => $user
+                            ->where('store_type', 'ENTERPRISE')
+                            ->whereNull('suspended_at')))
+                    ->whereExists(fn ($query) => $query->selectRaw('1')
+                        ->from('reseller_applications')
+                        ->whereColumn('reseller_applications.enterprise_id', 'products.vendor_id')
+                        ->where('reseller_applications.reseller_id', $vendor->id)
+                        ->where('reseller_applications.status', 'APPROVED'))
+                    ->whereHas('reseller', fn ($query) => $query->whereNull('suspended_at'))
+                    ->exists();
+
+            if (! $isOwnedProduct && ! $isResellerProduct) {
+                throw ValidationException::withMessages(['product_id' => 'Unknown product for this store.']);
+            }
         }
 
         $isDuplicate = StoreEvent::where('vendor_id', $vendor->id)

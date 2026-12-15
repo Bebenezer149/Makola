@@ -39,6 +39,10 @@ class User extends Authenticatable
         'first_name',
         'last_name',
         'business_name',
+        'store_type',
+        'business_location',
+        'business_latitude',
+        'business_longitude',
         'profile_picture',
         'banner',
         'phone_number',
@@ -81,6 +85,8 @@ class User extends Authenticatable
             'cod_reserved_commission' => 'decimal:2',
             'cod_debt_payment_reserved' => 'decimal:2',
             'suspended_at' => 'datetime',
+            'business_latitude' => 'decimal:7',
+            'business_longitude' => 'decimal:7',
         ];
     }
 

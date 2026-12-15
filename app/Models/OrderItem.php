@@ -9,6 +9,9 @@ class OrderItem extends Model
     //
     protected $fillable=[
         'product_id',
+        'source_vendor_id',
+        'wholesale_unit_price',
+        'reseller_margin',
         'order_id',
         'unit_price',
         'subtotal',
@@ -22,6 +25,8 @@ class OrderItem extends Model
         return [
             'unit_price' => 'decimal:2',
             'subtotal' => 'decimal:2',
+            'wholesale_unit_price' => 'decimal:2',
+            'reseller_margin' => 'decimal:2',
         ];
     }
     public function order(){

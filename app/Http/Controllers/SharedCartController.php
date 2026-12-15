@@ -6,6 +6,8 @@ use App\Models\Payment;
 use App\Models\Product;
 use App\Models\SharedCart;
 use App\Models\User;
+use App\Models\ResellerApplication;
+use App\Models\ResellerProductListing;
 use App\Services\OrderPlacement;
 use Illuminate\Contracts\Cache\LockTimeoutException;
 use Illuminate\Http\Request;
@@ -31,6 +33,7 @@ class SharedCartController extends Controller
             'items' => ['required', 'array', 'min:1', 'max:100'],
             'items.*.product_id' => ['required', 'integer'],
             'items.*.quantity' => ['required', 'integer', 'min:1'],
+            'items.*.reseller_listing_id' => ['sometimes', 'nullable', 'integer', 'exists:reseller_product_listings,id'],
         ]);
 
         $vendor = User::where('link', $validated['store'])->first();
@@ -38,23 +41,33 @@ class SharedCartController extends Controller
             return response()->json(['message' => 'Store not found'], 404);
         }
 
-        $items = collect($validated['items'])
-            ->groupBy('product_id')
-            ->map(fn ($lines, $productId) => ['product_id' => (int) $productId, 'quantity' => (int) $lines->sum('quantity')])
-            ->values();
+        $items = collect($validated['items'])->map(fn ($item) => [
+            'product_id' => (int) $item['product_id'],
+            'quantity' => (int) $item['quantity'],
+            'reseller_listing_id' => isset($item['reseller_listing_id']) ? (int) $item['reseller_listing_id'] : null,
+        ])->values();
 
         $products = Product::whereIn('id', $items->pluck('product_id'))
-            ->where('vendor_id', $vendor->id)
             ->get()
             ->keyBy('id');
+        $listingIds = $items->pluck('reseller_listing_id')->filter();
+        $listings = ResellerProductListing::whereIn('id', $listingIds)->where('reseller_id', $vendor->id)
+            ->where('is_active', true)->get()->keyBy('id');
 
         foreach ($items as $item) {
             $product = $products[$item['product_id']] ?? null;
-            if (! $product) {
+            $listing = $item['reseller_listing_id'] ? $listings->get($item['reseller_listing_id']) : null;
+            $isOwn = $product && (int) $product->vendor_id === (int) $vendor->id && ! $item['reseller_listing_id'];
+            $approved = $listing && ResellerApplication::where('enterprise_id', $product->vendor_id)
+                ->where('reseller_id', $vendor->id)->where('status', 'APPROVED')->exists();
+            if (! $product || (! $isOwn && (! $listing || (int) $listing->product_id !== (int) $product->id || ! $approved))) {
                 throw ValidationException::withMessages(['items' => 'One or more products are not sold by this store.']);
             }
             if ($product->quantity < $item['quantity']) {
                 throw ValidationException::withMessages(['items' => "Only {$product->quantity} {$product->product_name} left in stock."]);
+            }
+            if ($listing && (float) $listing->reseller_price < (float) $product->price) {
+                throw ValidationException::withMessages(['items' => 'A supplier changed its price. Update this product in Stock Up before sharing the cart.']);
             }
         }
 
@@ -89,21 +102,26 @@ class SharedCartController extends Controller
         }
 
         $products = Product::whereIn('id', collect($cart->items)->pluck('product_id'))
-            ->where('vendor_id', $cart->vendor_id)
             ->get()
             ->keyBy('id');
+        $listings = ResellerProductListing::whereIn('id', collect($cart->items)->pluck('reseller_listing_id')->filter())
+            ->where('reseller_id', $cart->vendor_id)->where('is_active', true)->get()->keyBy('id');
 
-        $lines = collect($cart->items)->map(function (array $item) use ($products) {
+        $lines = collect($cart->items)->map(function (array $item) use ($products, $listings, $cart) {
             $product = $products[$item['product_id']] ?? null;
+            $listing = isset($item['reseller_listing_id']) ? $listings->get($item['reseller_listing_id']) : null;
+            if ($listing && ($listing->product_id != $product?->id || (float) $listing->reseller_price < (float) $product->price || ! ResellerApplication::where('enterprise_id', $product->vendor_id)->where('reseller_id', $cart->vendor_id)->where('status', 'APPROVED')->exists())) $listing = null;
+            if ($product && (int) $product->vendor_id !== (int) $cart->vendor_id && ! $listing) $product = null;
             $stock = $product ? (int) $product->quantity : 0;
+            $unitPrice = $listing ? (float) $listing->reseller_price : ($product ? (float) $product->price : 0.0);
 
             return [
                 'product_id' => $item['product_id'],
                 'product_name' => $product?->product_name ?? 'Removed product',
                 'img' => $product?->img,
-                'unit_price' => $product ? (float) $product->price : 0.0,
+                'unit_price' => $unitPrice,
                 'quantity' => $item['quantity'],
-                'line_total' => $product ? round((float) $product->price * $item['quantity'], 2) : 0.0,
+                'line_total' => $product ? round($unitPrice * $item['quantity'], 2) : 0.0,
                 'available' => $product !== null && $product->status !== 'OUT_OF_STOCK' && $stock >= $item['quantity'],
                 'stock' => $stock,
             ];
@@ -188,6 +206,7 @@ class SharedCartController extends Controller
             'customer_name' => $cart->customer_name,
             'phone_number' => $cart->phone_number,
             'delivery_to' => $cart->delivery_to,
+            'store_id' => $cart->vendor_id,
             'additional_notes' => $note,
         ], $cart->items, $buyer);
 

@@ -47,10 +47,24 @@ class PaymentService
             return response()->json(['message' => 'Could not start the payment.'], 502);
         }
 
-        if ($feedback->successful()) {
+        if ($feedback->successful() && (int) $feedback->json('status', 1) === 1) {
             $authorizationUrl = $feedback->json('data.authorization_url');
             if (! is_string($authorizationUrl) || $authorizationUrl === '') {
-                return response()->json(['message' => 'Moolre did not return a payment link.'], 502);
+                $providerMessage = $feedback->json('message');
+                Log::warning('Moolre order payment link response did not contain a link.', [
+                    'order_id' => $order->id,
+                    'payment_purpose' => $paymentPurpose,
+                    'http_status' => $feedback->status(),
+                    'provider_status' => $feedback->json('status'),
+                    'provider_code' => $feedback->json('code'),
+                    'provider_message' => is_string($providerMessage) ? $providerMessage : null,
+                ]);
+
+                return response()->json([
+                    'message' => is_string($providerMessage) && $providerMessage !== ''
+                        ? $providerMessage
+                        : 'Moolre did not return a payment link.',
+                ], 502);
             }
 
             $payment = Payment::create([
@@ -71,8 +85,17 @@ class PaymentService
         }
         // If it fails bring me the error
         else {
+            Log::warning('Moolre order payment link request was rejected.', [
+                'order_id' => $order->id,
+                'payment_purpose' => $paymentPurpose,
+                'http_status' => $feedback->status(),
+                'provider_status' => $feedback->json('status'),
+                'provider_code' => $feedback->json('code'),
+                'provider_message' => $feedback->json('message'),
+            ]);
+
             return response()->json([
-                'message' => "Something went wrong"
+                'message' => $feedback->json('message') ?: 'Something went wrong',
             ], 502);
         }
     }

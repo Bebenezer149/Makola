@@ -48,7 +48,7 @@ class PayoutController extends Controller
         ]);
 
         $payoutAmount = round((float) $validated['amount'], 2);
-        $serviceFee = round($payoutAmount * 0.03, 2);
+        $serviceFee = round($payoutAmount * 0.015, 2);
         $transferAmount = round($payoutAmount - $serviceFee, 2);
         $reference = 'BS-' . strtoupper(Str::random(12));
         $result = DB::transaction(function () use ($validated, $user, $reference, $payoutAmount, $serviceFee, $transferAmount) {

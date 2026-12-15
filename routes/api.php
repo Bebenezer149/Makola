@@ -22,6 +22,7 @@ use App\Http\Controllers\StoreReportController;
 use App\Http\Controllers\StoreReviewController;
 use App\Http\Controllers\SellerReportController;
 use App\Http\Controllers\StoreTrackingController;
+use App\Http\Controllers\StockUpController;
 use App\Http\Controllers\TransactionsController;
 use App\Http\Controllers\WhatsAppController;
 use Illuminate\Support\Facades\Route;
@@ -80,6 +81,18 @@ Route::middleware('auth:sanctum')->group(function () {
 // ------------------------------------Product Routes------------------------------------------
 
 Route::get('/show-products', [ProductController::class, 'showStore']);
+Route::middleware(['auth:sanctum', 'role:SELLER'])->group(function () {
+    Route::get('/stock-up/enterprises', [StockUpController::class, 'enterprises']);
+    Route::post('/stock-up/enterprises/{enterprise}/apply', [StockUpController::class, 'apply']);
+    Route::get('/stock-up/applications', [StockUpController::class, 'myApplications']);
+    Route::get('/stock-up/enterprise-applications', [StockUpController::class, 'enterpriseApplications']);
+    Route::patch('/stock-up/applications/{application}', [StockUpController::class, 'updateApplication']);
+    Route::get('/stock-up/enterprises/{enterprise}/catalog', [StockUpController::class, 'catalog']);
+    Route::get('/stock-up/listings', [StockUpController::class, 'listings']);
+    Route::post('/stock-up/listings', [StockUpController::class, 'saveListing']);
+    Route::delete('/stock-up/listings/{listing}', [StockUpController::class, 'deleteListing']);
+});
+
 Route::middleware(['auth:sanctum', 'role:SELLER'])->group(function () {
     Route::post('/create-product', [ProductController::class, 'createProduct']);
     Route::get('/products', [ProductController::class, 'fetchProducts']);

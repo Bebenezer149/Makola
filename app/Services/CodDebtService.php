@@ -104,7 +104,7 @@ class CodDebtService
         $this->refreshEnabledState($seller);
     }
 
-    public function applyOnlineEarnings(int $sellerId, float $earnings, int $orderId): void
+    public function applyOnlineEarnings(int $sellerId, float $earnings, int $orderId, string $referenceSuffix = ''): void
     {
         $seller = User::whereKey($sellerId)->lockForUpdate()->firstOrFail();
         $ledger = Ledger::where('vendor_id', $sellerId)->lockForUpdate()->first();
@@ -133,7 +133,7 @@ class CodDebtService
                 'transaction_type' => 'ONLINE_EARNINGS_OFFSET',
                 'amount' => $offset,
                 'balance_after' => $seller->cod_debt_balance,
-                'reference' => 'COD-OFFSET-'.$orderId,
+                'reference' => 'COD-OFFSET-'.$orderId.$referenceSuffix,
             ]);
         }
 

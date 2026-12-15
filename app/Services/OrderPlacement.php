@@ -6,6 +6,8 @@ use App\Models\Order;
 use App\Models\OrderItem;
 use App\Models\Payment;
 use App\Models\Product;
+use App\Models\ResellerApplication;
+use App\Models\ResellerProductListing;
 use App\Models\User;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Support\Facades\Crypt;
@@ -75,20 +77,46 @@ class OrderPlacement
                 throw ValidationException::withMessages(['items' => 'One or more products are no longer available.']);
             }
 
-            if ($products->pluck('vendor_id')->unique()->count() !== 1) {
-                throw ValidationException::withMessages(['items' => 'An order can contain products from only one store.']);
-            }
-
-            $seller = User::whereKey($products->first()->vendor_id)
+            $seller = User::whereKey($details['store_id'] ?? $products->first()->vendor_id)
                 ->lockForUpdate()
                 ->firstOrFail();
+            if ($seller->role !== 'SELLER') {
+                throw ValidationException::withMessages(['items' => 'This store is not available for checkout.']);
+            }
             if ($seller->suspended_at) {
                 throw ValidationException::withMessages(['items' => 'This store is currently unavailable.']);
             }
+            $listingByProduct = collect($items)->keyBy('product_id')
+                ->mapWithKeys(fn ($item, $id) => [$id => $item['reseller_listing_id'] ?? null]);
+            $resellerListings = ResellerProductListing::whereIn('id', $listingByProduct->filter()->values())
+                ->where('reseller_id', $seller->id)->where('is_active', true)->lockForUpdate()->get()->keyBy('product_id');
+            foreach ($requestedQuantities as $productId => $quantity) {
+                $product = $products[$productId];
+                $listingId = $listingByProduct[$productId] ?? null;
+                if ((int) $product->vendor_id === (int) $seller->id) {
+                    if ($listingId) {
+                        throw ValidationException::withMessages(['items' => 'A store product cannot use a reseller listing.']);
+                    }
+                    continue;
+                }
+                $listing = $resellerListings->get($productId);
+                $approved = ResellerApplication::where('enterprise_id', $product->vendor_id)
+                    ->where('reseller_id', $seller->id)->where('status', 'APPROVED')
+                    ->whereHas('enterprise', fn ($query) => $query->where('store_type', 'ENTERPRISE')->whereNull('suspended_at'))
+                    ->exists();
+                if (! $listingId || ! $listing || (int) $listing->id !== (int) $listingId || ! $approved || $seller->store_type !== 'MICRO_STORE'
+                    || (float) $listing->reseller_price < (float) $product->price) {
+                    throw ValidationException::withMessages(['items' => 'This product is not available through your approved reseller listings.']);
+                }
+            }
             $isCod = ($details['payment_method'] ?? 'MOMO') === 'CASH';
+            if ($isCod && $resellerListings->isNotEmpty()) {
+                throw ValidationException::withMessages(['payment_method' => 'Pay on Delivery is not available for orders containing Stock Up products yet.']);
+            }
             $subtotal = 0.0;
             foreach ($requestedQuantities as $productId => $quantity) {
-                $subtotal += (float) $products[$productId]->price * $quantity;
+                $unitPrice = $resellerListings->get($productId)?->reseller_price ?? $products[$productId]->price;
+                $subtotal += (float) $unitPrice * $quantity;
             }
             $subtotal = round($subtotal, 2);
 
@@ -137,7 +165,7 @@ class OrderPlacement
             $commission = self::serviceFee($subtotal);
             $handoffCode = $isCod ? (string) random_int(100000, 999999) : null;
             $order = Order::create([
-                'vendor_id' => $products->first()->vendor_id,
+                'vendor_id' => $seller->id,
                 'buyer_id' => $buyer?->id,
                 'customer_name' => $details['customer_name'],
                 'phone_number' => $details['phone_number'],
@@ -174,13 +202,18 @@ class OrderPlacement
 
             foreach ($requestedQuantities as $productId => $quantity) {
                 $product = $products[$productId];
-                $lineSubtotal = round((float) $product->price * $quantity, 2);
+                $listing = $resellerListings->get($productId);
+                $unitPrice = (float) ($listing?->reseller_price ?? $product->price);
+                $lineSubtotal = round($unitPrice * $quantity, 2);
                 $remainingQuantity = $product->quantity - $quantity;
 
                 OrderItem::create([
                     'product_id' => $product->id,
+                    'source_vendor_id' => $product->vendor_id,
+                    'wholesale_unit_price' => $listing ? $product->price : null,
+                    'reseller_margin' => $listing ? round($unitPrice - (float) $product->price, 2) : 0,
                     'order_id' => $order->id,
-                    'unit_price' => $product->price,
+                    'unit_price' => $unitPrice,
                     'quantity' => $quantity,
                     'subtotal' => $lineSubtotal,
                 ]);

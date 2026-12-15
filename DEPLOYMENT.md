@@ -57,6 +57,8 @@ The scripts are safe to re-run and add their corresponding Laravel migration nam
 
 The scripts cover commission totals, storefront analytics, order token expiry, payment methods, user roles, and buyer-account linkage. Existing payment rows are backfilled to `MOMO` before the payment-method constraint is applied.
 
+For Stock Up and business profiles, apply `supabase/migrations/20261214000001_add_stock_up_and_business_profile.sql` through the Supabase SQL Editor before deploying the corresponding application code. It adds Enterprise/Micro Store profile fields, reseller applications and linked listings, and per-order-item settlement snapshots.
+
 If you need to apply them by hand instead (e.g. before the deploy, or on a database Laravel can't reach), use the SQL scripts in `database/sql/`:
 
 - `postgres_up.sql` / `postgres_down.sql`: production (Render Postgres). The up script runs in one transaction and refuses to run if the migrations are already applied.
