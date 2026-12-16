@@ -81,6 +81,7 @@ Route::middleware('auth:sanctum')->group(function () {
 // ------------------------------------Product Routes------------------------------------------
 
 Route::get('/show-products', [ProductController::class, 'showStore']);
+Route::get('/stock-up/marketplace', [StockUpController::class, 'marketplace']);
 Route::middleware(['auth:sanctum', 'role:SELLER'])->group(function () {
     Route::get('/stock-up/enterprises', [StockUpController::class, 'enterprises']);
     Route::post('/stock-up/enterprises/{enterprise}/apply', [StockUpController::class, 'apply']);

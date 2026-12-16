@@ -13,6 +13,45 @@ use Illuminate\Validation\ValidationException;
 
 class StockUpController extends Controller
 {
+    public function marketplace()
+    {
+        $enterprises = User::query()
+            ->where('role', 'SELLER')
+            ->where('store_type', 'ENTERPRISE')
+            ->whereNull('suspended_at')
+            ->whereHas('products', fn ($query) => $query
+                ->where('status', 'AVAILABLE')
+                ->where('quantity', '>', 0))
+            ->select(['id', 'business_name', 'link', 'profile_picture', 'banner', 'business_location'])
+            ->withCount(['products as stock_up_products' => fn ($query) => $query
+                ->where('status', 'AVAILABLE')
+                ->where('quantity', '>', 0)])
+            ->orderBy('business_name')
+            ->get();
+
+        $productsByEnterprise = Product::query()
+            ->whereIn('vendor_id', $enterprises->pluck('id'))
+            ->where('status', 'AVAILABLE')
+            ->where('quantity', '>', 0)
+            ->orderBy('product_name')
+            ->get(['id', 'vendor_id', 'product_name', 'description', 'category', 'price', 'quantity', 'img'])
+            ->groupBy('vendor_id')
+            ->map(fn ($products) => $products->values());
+
+        return response()->json([
+            'data' => $enterprises->map(fn (User $enterprise) => [
+                'id' => $enterprise->id,
+                'business_name' => $enterprise->business_name,
+                'link' => $enterprise->link,
+                'profile_picture' => $enterprise->profile_picture,
+                'banner' => $enterprise->banner,
+                'business_location' => $enterprise->business_location,
+                'stock_up_products' => $enterprise->stock_up_products,
+                'products' => $productsByEnterprise->get($enterprise->id, collect()),
+            ])->values(),
+        ]);
+    }
+
     public function enterprises()
     {
         return User::query()
