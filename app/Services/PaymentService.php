@@ -360,7 +360,22 @@ class PaymentService
             }
         }
 
-        if ($order->vendor?->store_type !== 'ENTERPRISE' && $order->payment_method !== 'CASH') {
+        if ($order->vendor?->store_type === 'ENTERPRISE') {
+            try {
+                $sms = MoolreService::sendMessage(
+                    $order->vendor->phone_number,
+                    'Payment confirmed for order #'.$order->id.' from '.$order->customer_name.'. Please prepare it for delivery. Review the order in your Blue Space dashboard.',
+                );
+                if (! $sms instanceof Response || ! $sms->successful()) {
+                    Log::warning('Enterprise paid order preparation SMS failed.', ['order_id' => $order->id]);
+                }
+            } catch (ConnectionException $exception) {
+                Log::warning('Enterprise paid order preparation SMS failed.', [
+                    'order_id' => $order->id,
+                    'exception' => $exception->getMessage(),
+                ]);
+            }
+        } elseif ($order->payment_method !== 'CASH') {
             try {
                 MoolreService::sendMessage(
                     $order->vendor->phone_number,
