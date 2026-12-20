@@ -360,17 +360,18 @@ class PaymentService
             }
         }
 
-        try {
-            MoolreService::sendMessage(
-                $order->vendor->phone_number,
-                "Payment received for order #" . $order->id . " from " . $order->customer_name
-                    . ". Kindly review it here " . config('app.frontend_url') . "/login"
-            );
-        } catch (ConnectionException $exception) {
-            Log::warning('Paid order seller notification failed.', [
-                'order_id' => $order->id,
-                'exception' => $exception->getMessage(),
-            ]);
+        if ($order->vendor?->store_type !== 'ENTERPRISE' && $order->payment_method !== 'CASH') {
+            try {
+                MoolreService::sendMessage(
+                    $order->vendor->phone_number,
+                    'Payment released for order #'.$order->id.'. Your Blue Space balance has been updated.'
+                );
+            } catch (ConnectionException $exception) {
+                Log::warning('Reseller payment release SMS failed.', [
+                    'order_id' => $order->id,
+                    'exception' => $exception->getMessage(),
+                ]);
+            }
         }
 
         return true;

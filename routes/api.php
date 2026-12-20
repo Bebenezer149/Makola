@@ -63,6 +63,8 @@ Route::post('/register', [AuthController::class, 'registerVendor'])->middleware(
 Route::post('/login', [AuthController::class, 'loginVendor'])->middleware('throttle:login');
 Route::post('/buyer/register', [AuthController::class, 'registerBuyer'])->middleware('throttle:registration');
 Route::post('/buyer/login', [AuthController::class, 'loginBuyer'])->middleware('throttle:buyer-login');
+Route::post('/store/orders', [OrderController::class, 'createStoreOrder'])->middleware('throttle:orders');
+Route::post('/store/orders/guest-history', [OrderController::class, 'fetchGuestOrders'])->middleware('throttle:orders');
 
 Route::middleware(['auth:sanctum', 'role:BUYER'])->prefix('buyer')->group(function () {
     Route::post('/orders', [OrderController::class, 'createBuyerOrder'])->middleware('throttle:orders');

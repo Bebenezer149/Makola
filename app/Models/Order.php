@@ -17,6 +17,8 @@ class Order extends Model
     protected $fillable = [
         'vendor_id',
         'buyer_id',
+        'guest_access_token_hash',
+        'estimated_ready_time',
         'customer_name',
         'phone_number',
         'delivery_to',

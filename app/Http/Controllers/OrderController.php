@@ -43,6 +43,7 @@ class OrderController extends Controller
             'phone_number' => 'required|string|max:255',
             'delivery_to' => 'required|string|max:255',
             'payment_method' => 'sometimes|required|string|in:MOMO,CASH',
+            'guest_access_token' => 'nullable|string|min:32|max:128',
             'store_id' => 'sometimes|required|integer|exists:users,id',
             'additional_notes' => 'nullable|string|max:1000',
             'items' => 'required|array|min:1|max:100',
@@ -70,6 +71,30 @@ class OrderController extends Controller
        ]);
 
        return $this->processOrder($request, $buyer);
+    }
+
+    public function createStoreOrder(Request $request)
+    {
+        $buyer = $request->user();
+        if ($buyer && $buyer->role !== 'BUYER') {
+            return response()->json(['message' => 'Forbidden.'], 403);
+        }
+        if (! $buyer && ! $request->filled('guest_access_token')) {
+            return response()->json(['message' => 'Guest order access token is required.'], 422);
+        }
+        return $this->processOrder($request, $buyer);
+    }
+
+    public function fetchGuestOrders(Request $request)
+    {
+        $data = $request->validate([
+            'phone_number' => 'required|string|max:20',
+            'guest_access_token' => 'required|string|min:32|max:128',
+        ]);
+        $orders = Order::whereNull('buyer_id')->where('phone_number', $data['phone_number'])
+            ->where('guest_access_token_hash', hash('sha256', $data['guest_access_token']))
+            ->with('Items.product')->latest()->get();
+        return response()->json(['orders' => $orders]);
     }
 
     public function fetchBuyerOrders(Request $request)
@@ -340,6 +365,7 @@ class OrderController extends Controller
         $validated = $request->validate([
             'id' => 'required|integer',
             'status' => 'required|in:PENDING,CONFIRMED,DELIVERED,CANCELLED',
+            'estimated_ready_time' => 'required_if:status,CONFIRMED|nullable|string|max:120',
         ]);
 
         $allowedTransitions = [
@@ -410,7 +436,10 @@ class OrderController extends Controller
             }
 
             if ($validated['status'] !== 'DELIVERED') {
-                $foundOrder->update(['status' => $validated['status']]);
+                $foundOrder->update([
+                    'status' => $validated['status'],
+                    ...($validated['status'] === 'CONFIRMED' ? ['estimated_ready_time' => trim($validated['estimated_ready_time'])] : []),
+                ]);
             }
 
             return $foundOrder;
@@ -419,9 +448,10 @@ class OrderController extends Controller
         $sms = null;
 
         if ($validated['status'] === 'CONFIRMED') {
+            $readyTime = 'The seller estimates it will be ready for delivery: '.$foundOrder->estimated_ready_time.'.';
             $message = $foundOrder->payment_method === 'CASH'
-                ? 'Your Pay on Delivery order #'.$foundOrder->id.' is confirmed. Have the 6-digit handoff code ready and share it only with the seller when the order arrives.'
-                : "Hey there, your order has been confirmed and will be dispatched soon. Let us know when it arrives here "
+                ? 'Your Pay on Delivery order #'.$foundOrder->id.' is confirmed. '.$readyTime.' Have the 6-digit handoff code ready and share it only with the seller when the order arrives.'
+                : 'Hey there, your order #'.$foundOrder->id.' is confirmed. '.$readyTime.' Let us know when it arrives here '
                     .config('app.frontend_url').'/confirm-order/'.$foundOrder->order_confirmation_token
                     .' Thanks for buying from '.$request->user()->business_name;
             $sms = MoolreService::sendMessage($foundOrder->phone_number, $message);

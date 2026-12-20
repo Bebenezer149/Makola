@@ -31,6 +31,21 @@ class OrderPlacement
     {
         $order = $this->create($details, $items, $buyer);
 
+        $order->load('vendor');
+        if ($order->vendor?->store_type === 'ENTERPRISE') {
+            try {
+                $sms = \App\Services\MoolreService::sendMessage(
+                    $order->vendor->phone_number,
+                    'New order #'.$order->id.' from '.$order->customer_name.'. Please prepare it for delivery. Review the order in your Blue Space dashboard.',
+                );
+                if (! $sms instanceof \Illuminate\Http\Client\Response || ! $sms->successful()) {
+                    \Illuminate\Support\Facades\Log::warning('Enterprise order preparation SMS failed.', ['order_id' => $order->id]);
+                }
+            } catch (\Illuminate\Http\Client\ConnectionException $exception) {
+                \Illuminate\Support\Facades\Log::warning('Enterprise order preparation SMS failed.', ['order_id' => $order->id, 'exception' => $exception->getMessage()]);
+            }
+        }
+
         $isCod = $order->payment_method === 'CASH';
         if ($isCod) {
             $this->payments->notifyCodOrder($order);
@@ -167,6 +182,7 @@ class OrderPlacement
             $order = Order::create([
                 'vendor_id' => $seller->id,
                 'buyer_id' => $buyer?->id,
+                'guest_access_token_hash' => $buyer || empty($details['guest_access_token']) ? null : hash('sha256', $details['guest_access_token']),
                 'customer_name' => $details['customer_name'],
                 'phone_number' => $details['phone_number'],
                 'delivery_to' => $details['delivery_to'],
