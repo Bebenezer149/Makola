@@ -95,6 +95,12 @@ class AdminDashboardController extends Controller
             return response()->json(['message' => 'Only owners and admins can send SMS broadcasts.'], 403);
         }
 
+        if (is_string($request->input('phone_numbers'))) {
+            $request->merge([
+                'phone_numbers' => preg_split('/[,;\s]+/', trim($request->input('phone_numbers')), -1, PREG_SPLIT_NO_EMPTY),
+            ]);
+        }
+
         $validated = $request->validate([
             'phone_numbers' => ['required', 'array', 'min:1', 'max:500'],
             'phone_numbers.*' => ['required', 'string', 'max:32'],
