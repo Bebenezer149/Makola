@@ -42,6 +42,8 @@ Route::middleware(['auth:sanctum', 'admin'])->prefix('admin')->group(function ()
     Route::post('/invitations', [AdminAuthController::class, 'startInvitation'])->middleware('throttle:admin-invite');
 
     Route::get('/overview', [AdminDashboardController::class, 'overview']);
+    Route::get('/stores', [AdminDashboardController::class, 'storePerformance']);
+    Route::post('/sms/broadcast', [AdminDashboardController::class, 'broadcastSms'])->middleware('throttle:orders');
     Route::get('/users', [AdminDashboardController::class, 'users']);
     Route::get('/users/export', [AdminDashboardController::class, 'exportUsers']);
     Route::patch('/users/{user}/suspension', [AdminDashboardController::class, 'setSuspension']);

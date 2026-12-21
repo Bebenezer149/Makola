@@ -10,12 +10,137 @@ use App\Models\Payment;
 use App\Models\Payout;
 use App\Models\PlatformVisit;
 use App\Models\StoreReport;
+use App\Models\StoreEvent;
 use App\Models\User;
+use App\Services\MoolreService;
+use Illuminate\Http\Client\ConnectionException;
 use Illuminate\Database\Eloquent\Builder;
 use Illuminate\Http\Request;
+use Illuminate\Support\Facades\Log;
 
 class AdminDashboardController extends Controller
 {
+    public function storePerformance(Request $request)
+    {
+        $validated = $request->validate(['days' => ['sometimes', 'integer', 'in:7,30,90']]);
+        $days = (int) ($validated['days'] ?? 30);
+        $from = now()->subDays($days - 1)->startOfDay();
+
+        $clicks = StoreEvent::query()
+            ->select('vendor_id')
+            ->selectRaw("SUM(CASE WHEN event_type = 'store_view' THEN 1 ELSE 0 END) AS link_clicks")
+            ->selectRaw("COUNT(DISTINCT CASE WHEN event_type = 'store_view' THEN visitor_id END) AS unique_visitors")
+            ->where('created_at', '>=', $from)
+            ->groupBy('vendor_id');
+
+        $sales = Order::query()
+            ->select('vendor_id')
+            ->selectRaw('COUNT(*) AS sales_count')
+            ->selectRaw('COALESCE(SUM(subtotal_amount), 0) AS sales_revenue')
+            ->where('created_at', '>=', $from)
+            ->where('status', '!=', 'CANCELLED')
+            ->where(fn ($orders) => $orders
+                ->where(fn ($momo) => $momo->where('payment_method', 'MOMO')
+                    ->whereHas('payments', fn ($payments) => $payments->where('payment_status', 'PAID')))
+                ->orWhere(fn ($cod) => $cod->where('payment_method', 'CASH')->whereNotNull('cod_completed_at')))
+            ->groupBy('vendor_id');
+
+        $stores = User::query()
+            ->where('users.role', 'SELLER')
+            ->whereNotNull('users.link')
+            ->leftJoinSub($clicks, 'store_clicks', fn ($join) => $join->on('store_clicks.vendor_id', '=', 'users.id'))
+            ->leftJoinSub($sales, 'store_sales', fn ($join) => $join->on('store_sales.vendor_id', '=', 'users.id'))
+            ->select([
+                'users.id', 'users.first_name', 'users.business_name', 'users.link', 'users.store_type',
+                'users.profile_picture', 'users.banner', 'users.suspended_at',
+            ])
+            ->selectRaw('COALESCE(store_clicks.link_clicks, 0) AS link_clicks')
+            ->selectRaw('COALESCE(store_clicks.unique_visitors, 0) AS unique_visitors')
+            ->selectRaw('COALESCE(store_sales.sales_count, 0) AS sales_count')
+            ->selectRaw('COALESCE(store_sales.sales_revenue, 0) AS sales_revenue')
+            ->orderByDesc('sales_count')->orderByDesc('sales_revenue')->orderByDesc('link_clicks')
+            ->limit(200)
+            ->get()
+            ->map(fn (User $store) => [
+                'id' => $store->id,
+                'name' => $store->business_name ?: trim($store->first_name),
+                'slug' => $store->link,
+                'store_type' => $store->store_type,
+                'profile_picture' => $store->profile_picture,
+                'banner' => $store->banner,
+                'suspended' => $store->suspended_at !== null,
+                'link_clicks' => (int) $store->link_clicks,
+                'unique_visitors' => (int) $store->unique_visitors,
+                'sales_count' => (int) $store->sales_count,
+                'sales_revenue' => round((float) $store->sales_revenue, 2),
+                'store_url' => rtrim((string) config('app.frontend_url'), '/').'/store/'.rawurlencode($store->link),
+            ])->values();
+
+        return response()->json([
+            'period_days' => $days,
+            'totals' => [
+                'stores' => $stores->count(),
+                'link_clicks' => $stores->sum('link_clicks'),
+                'sales_count' => $stores->sum('sales_count'),
+                'sales_revenue' => round((float) $stores->sum('sales_revenue'), 2),
+            ],
+            'stores' => $stores,
+        ]);
+    }
+
+    public function broadcastSms(Request $request)
+    {
+        $actor = $request->attributes->get('adminAccount');
+        if (! in_array($actor->role, ['OWNER', 'ADMIN'], true)) {
+            return response()->json(['message' => 'Only owners and admins can send SMS broadcasts.'], 403);
+        }
+
+        $validated = $request->validate([
+            'phone_numbers' => ['required', 'array', 'min:1', 'max:500'],
+            'phone_numbers.*' => ['required', 'string', 'max:32'],
+            'message' => ['required', 'string', 'max:1000'],
+        ]);
+        if (trim($validated['message']) === '') {
+            return response()->json(['message' => 'Enter a message to send.'], 422);
+        }
+
+        $phones = collect($validated['phone_numbers'])->map(function (string $phone) {
+            $digits = preg_replace('/\\D+/', '', $phone) ?? '';
+            if (str_starts_with($digits, '0') && strlen($digits) === 10) $digits = '233'.substr($digits, 1);
+            return $digits;
+        })->unique()->values();
+        $invalid = $phones->filter(fn (string $phone) => ! preg_match('/^233[0-9]{9}$/', $phone));
+        if ($invalid->isNotEmpty()) {
+            return response()->json(['message' => 'Use Ghana numbers in 0XXXXXXXXX or 233XXXXXXXXX format.', 'invalid_count' => $invalid->count()], 422);
+        }
+
+        $sent = 0;
+        $failed = 0;
+        try {
+            $result = MoolreService::sendMessages($phones->map(fn (string $phone) => [
+                'recipient' => $phone,
+                'message' => trim($validated['message']),
+            ])->all());
+            $sent = $result->successful() ? $phones->count() : 0;
+            $failed = $phones->count() - $sent;
+        } catch (ConnectionException $exception) {
+            $failed = $phones->count();
+            Log::warning('Admin SMS broadcast request failed.', ['admin_account_id' => $actor->id, 'exception' => $exception->getMessage()]);
+        }
+        if ($failed > 0) {
+            Log::warning('Admin SMS broadcast had failed recipients.', ['admin_account_id' => $actor->id, 'failed_count' => $failed]);
+        }
+
+        AdminActivityLog::create([
+            'admin_account_id' => $actor->id,
+            'action' => 'sms_broadcast_sent',
+            'subject_type' => 'sms_broadcast',
+            'details' => ['recipients' => $phones->count(), 'sent' => $sent, 'failed' => $failed],
+        ]);
+
+        return response()->json(['message' => 'SMS broadcast completed.', 'recipient_count' => $phones->count(), 'sent_count' => $sent, 'failed_count' => $failed]);
+    }
+
     public function overview(Request $request)
     {
         $validated = $request->validate(['days' => ['sometimes', 'integer', 'in:7,30,90']]);
