@@ -111,13 +111,11 @@ class AdminDashboardController extends Controller
         }
 
         $phones = collect($validated['phone_numbers'])->map(function (string $phone) {
-            $digits = preg_replace('/\\D+/', '', $phone) ?? '';
-            if (str_starts_with($digits, '0') && strlen($digits) === 10) $digits = '233'.substr($digits, 1);
-            return $digits;
+            return preg_replace('/\\D+/', '', $phone) ?? '';
         })->unique()->values();
-        $invalid = $phones->filter(fn (string $phone) => ! preg_match('/^233[0-9]{9}$/', $phone));
+        $invalid = $phones->filter(fn (string $phone) => ! preg_match('/^0[0-9]{9}$/', $phone));
         if ($invalid->isNotEmpty()) {
-            return response()->json(['message' => 'Use Ghana numbers in 0XXXXXXXXX or 233XXXXXXXXX format.', 'invalid_count' => $invalid->count()], 422);
+            return response()->json(['message' => 'Use Ghana numbers in 0XXXXXXXXX format.', 'invalid_count' => $invalid->count()], 422);
         }
 
         $sent = 0;
