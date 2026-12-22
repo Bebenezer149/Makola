@@ -4,6 +4,7 @@ namespace App\Http\Controllers;
 
 use App\Models\Order;
 use App\Models\Payment;
+use App\Models\PlatformEvent;
 use App\Services\PaymentService;
 use Illuminate\Http\Client\ConnectionException;
 use Illuminate\Http\Request;
@@ -88,8 +89,12 @@ class PaymentController extends Controller
             : null;
 
         if ((string) $status === '1') {
+            $wasPaid = $payment->payment_status === 'PAID';
             $paymentService->markPaymentPaid($payment);
             $payment->refresh();
+            if (! $wasPaid && $payment->payment_status === 'PAID' && $payment->payment_purpose === 'ORDER_TOTAL') {
+                PlatformEvent::record('payment_successful', $order?->buyer_id, 'payment-'.$payment->id);
+            }
             return response()->json([
                 'message' => 'Payment and order updated successfully',
                 'payment' => $payment,

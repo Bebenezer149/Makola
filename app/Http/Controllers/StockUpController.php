@@ -6,8 +6,12 @@ use App\Models\Product;
 use App\Models\ResellerApplication;
 use App\Models\ResellerProductListing;
 use App\Models\User;
+use App\Services\MoolreService;
+use Illuminate\Http\Client\ConnectionException;
+use Illuminate\Http\Client\Response;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\DB;
+use Illuminate\Support\Facades\Log;
 use Illuminate\Validation\Rule;
 use Illuminate\Validation\ValidationException;
 
@@ -80,6 +84,28 @@ class StockUpController extends Controller
         }
         $application->fill(['status' => 'PENDING', 'message' => $request->validate(['message' => 'nullable|string|max:1000'])['message'] ?? null]);
         $application->save();
+
+        $dashboardUrl = rtrim((string) config('app.frontend_url'), '/').'/dashboard';
+        $productPageUrl = rtrim((string) config('app.frontend_url'), '/').'/store/'.rawurlencode((string) $enterprise->link);
+        $message = 'New reseller application from '.$reseller->business_name.'. Review it in your dashboard: '
+            .$dashboardUrl.'. Your product page: '.$productPageUrl;
+
+        try {
+            $sms = MoolreService::sendMessage($enterprise->phone_number, $message);
+            if (! $sms instanceof Response || ! $sms->successful()) {
+                Log::warning('Reseller application SMS notification was rejected.', [
+                    'application_id' => $application->id,
+                    'enterprise_id' => $enterprise->id,
+                    'http_status' => $sms instanceof Response ? $sms->status() : null,
+                ]);
+            }
+        } catch (ConnectionException $exception) {
+            Log::warning('Reseller application SMS notification could not be sent.', [
+                'application_id' => $application->id,
+                'enterprise_id' => $enterprise->id,
+                'exception' => $exception->getMessage(),
+            ]);
+        }
 
         return response()->json(['application' => $application], 201);
     }

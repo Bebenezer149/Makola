@@ -3,6 +3,7 @@
 namespace App\Services;
 
 use App\Models\Order;
+use App\Models\PlatformEvent;
 use App\Models\OrderItem;
 use App\Models\Payment;
 use App\Models\Product;
@@ -30,6 +31,10 @@ class OrderPlacement
     public function placeAndPay(array $details, array $items, ?User $buyer = null): array
     {
         $order = $this->create($details, $items, $buyer);
+        PlatformEvent::record('order_created', $buyer?->id, 'order-'.$order->id);
+        if ($buyer && Order::where('buyer_id', $buyer->id)->where('id', '<', $order->id)->exists()) {
+            PlatformEvent::record('repeat_order_created', $buyer->id);
+        }
 
         $isCod = $order->payment_method === 'CASH';
         if ($isCod) {

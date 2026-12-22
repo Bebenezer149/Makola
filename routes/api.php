@@ -35,6 +35,7 @@ Route::post('/admin/bootstrap/verify', [AdminAuthController::class, 'verifyBoots
 Route::post('/admin/login', [AdminAuthController::class, 'login'])->middleware('throttle:admin-login');
 Route::post('/admin/login/verify', [AdminAuthController::class, 'verifyLogin'])->middleware('throttle:admin-otp-verify');
 Route::post('/admin/invitations/verify', [AdminAuthController::class, 'verifyInvitation'])->middleware('throttle:admin-otp-verify');
+Route::post('/admin/platform-events', [AdminDashboardController::class, 'trackPlatformEvent'])->middleware('throttle:tracking');
 
 Route::middleware(['auth:sanctum', 'admin'])->prefix('admin')->group(function () {
     Route::post('/logout', [AdminAuthController::class, 'logout']);
@@ -44,6 +45,9 @@ Route::middleware(['auth:sanctum', 'admin'])->prefix('admin')->group(function ()
     Route::get('/overview', [AdminDashboardController::class, 'overview']);
     Route::get('/stores', [AdminDashboardController::class, 'storePerformance']);
     Route::post('/sms/broadcast', [AdminDashboardController::class, 'broadcastSms'])->middleware('throttle:orders');
+    Route::get('/messages', [AdminDashboardController::class, 'messages']);
+    Route::put('/messages/template', [AdminDashboardController::class, 'saveMessageTemplate']);
+    Route::get('/event-tracking', [AdminDashboardController::class, 'eventTracking']);
     Route::get('/users', [AdminDashboardController::class, 'users']);
     Route::get('/users/export', [AdminDashboardController::class, 'exportUsers']);
     Route::patch('/users/{user}/suspension', [AdminDashboardController::class, 'setSuspension']);
@@ -54,6 +58,7 @@ Route::middleware(['auth:sanctum', 'admin'])->prefix('admin')->group(function ()
     Route::patch('/reports/{report}', [AdminDashboardController::class, 'updateReport']);
     Route::get('/admins', [AdminDashboardController::class, 'admins']);
     Route::patch('/admins/{adminAccount}/status', [AdminDashboardController::class, 'setAdminStatus']);
+    Route::patch('/admins/{adminAccount}/role', [AdminDashboardController::class, 'setAdminRole']);
     Route::get('/activity', [AdminDashboardController::class, 'activity']);
 });
 

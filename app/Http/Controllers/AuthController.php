@@ -3,6 +3,7 @@
 namespace App\Http\Controllers;
 
 use App\Models\User;
+use App\Models\PlatformEvent;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\Hash;
 use Illuminate\Support\Str;
@@ -41,6 +42,7 @@ class AuthController extends Controller
             'link' => $link,
             ...$validated
         ]);
+        PlatformEvent::record($user->store_type === 'MICRO_STORE' ? 'reseller_registered' : 'seller_registered', $user->id);
 
         $token = $user->createToken('vendor-token')->plainTextToken;
         return response()->json([
@@ -68,6 +70,7 @@ class AuthController extends Controller
         }
 
         $token = $user->createToken('vendor-token')->plainTextToken;
+        PlatformEvent::record('user_logged_in', $user->id);
 
         return response()->json([
             'message' => 'Login successful',
@@ -177,7 +180,6 @@ class AuthController extends Controller
             'business_name' => null,
             'role' => 'BUYER',
         ]);
-
         return response()->json([
             'message' => 'Buyer account created successfully.',
             'user' => $user,
@@ -201,6 +203,10 @@ class AuthController extends Controller
                 'message' => 'Invalid credentials',
             ], 401);
         }
+
+        PlatformEvent::record('user_logged_in', $user->id);
+        if ($user->orders()->exists()) PlatformEvent::record('returning_customer', $user->id);
+        if ($user->orders()->exists()) PlatformEvent::record('returning_customer', $user->id);
 
         return response()->json([
             'message' => 'Login successful',

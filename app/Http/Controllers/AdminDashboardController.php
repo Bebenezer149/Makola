@@ -9,6 +9,7 @@ use App\Models\Order;
 use App\Models\Payment;
 use App\Models\Payout;
 use App\Models\PlatformVisit;
+use App\Models\PlatformEvent;
 use App\Models\StoreReport;
 use App\Models\StoreEvent;
 use App\Models\User;
@@ -147,6 +148,16 @@ class AdminDashboardController extends Controller
             'details' => ['recipients' => $phones->count(), 'sent' => $sent, 'failed' => $failed],
         ]);
 
+        \Illuminate\Support\Facades\DB::table('admin_message_logs')->insert([
+            'admin_account_id' => $actor->id,
+            'message_type' => 'sms',
+            'message' => trim($validated['message']),
+            'recipient_count' => $phones->count(),
+            'sent_count' => $sent,
+            'failed_count' => $failed,
+            'created_at' => now(),
+        ]);
+
         return response()->json([
             'message' => 'SMS broadcast completed.',
             'recipient_count' => $phones->count(),
@@ -248,6 +259,54 @@ class AdminDashboardController extends Controller
                     ] : null,
                 ]),
         ]);
+    }
+
+    public function trackPlatformEvent(Request $request)
+    {
+        $validated = $request->validate([
+            'event' => ['required', 'string', \Illuminate\Validation\Rule::in([
+                'landing_page_viewed', 'store_viewed', 'product_viewed', 'product_added_to_cart', 'store_shared',
+                'seller_registration_started', 'seller_registered', 'reseller_registration_started', 'reseller_registered',
+                'checkout_started', 'order_created', 'payment_successful', 'user_logged_in', 'returning_customer', 'repeat_order_created',
+            ])],
+            'visitor_id' => ['required', 'string', 'max:64', 'regex:/^[A-Za-z0-9-]+$/'],
+        ]);
+        PlatformEvent::create([
+            'event_type' => $validated['event'],
+            'visitor_id' => $validated['visitor_id'],
+            'user_id' => $request->user()?->id,
+        ]);
+        return response()->noContent();
+    }
+
+    public function eventTracking(Request $request)
+    {
+        $validated = $request->validate(['days' => ['sometimes', 'integer', 'in:7,30,90']]);
+        $days = (int) ($validated['days'] ?? 30);
+        $types = ['landing_page_viewed', 'store_viewed', 'product_viewed', 'product_added_to_cart', 'store_shared', 'seller_registration_started', 'seller_registered', 'reseller_registration_started', 'reseller_registered', 'checkout_started', 'order_created', 'payment_successful', 'user_logged_in', 'returning_customer', 'repeat_order_created'];
+        $counts = PlatformEvent::query()->where('created_at', '>=', now()->subDays($days))->selectRaw('event_type, COUNT(*) as total')->groupBy('event_type')->pluck('total', 'event_type');
+        return response()->json(['period_days' => $days, 'events' => collect($types)->map(fn ($type) => ['event' => $type, 'count' => (int) ($counts[$type] ?? 0)])]);
+    }
+
+    public function messages()
+    {
+        $template = \Illuminate\Support\Facades\DB::table('admin_message_templates')->first();
+        return response()->json(['template' => $template?->message ?? '', 'history' => \Illuminate\Support\Facades\DB::table('admin_message_logs')->orderByDesc('created_at')->limit(100)->get()]);
+    }
+
+    public function saveMessageTemplate(Request $request)
+    {
+        if (! in_array($request->attributes->get('adminAccount')->role, ['OWNER', 'ADMIN'], true)) {
+            return response()->json(['message' => 'Only owners and admins can edit the message template.'], 403);
+        }
+        $validated = $request->validate(['message' => ['required', 'string', 'max:1000']]);
+        $template = \Illuminate\Support\Facades\DB::table('admin_message_templates')->first();
+        if ($template) {
+            \Illuminate\Support\Facades\DB::table('admin_message_templates')->where('id', $template->id)->update(['message' => trim($validated['message']), 'updated_at' => now()]);
+        } else {
+            \Illuminate\Support\Facades\DB::table('admin_message_templates')->insert(['name' => 'Default SMS', 'message' => trim($validated['message']), 'created_at' => now(), 'updated_at' => now()]);
+        }
+        return response()->json(['message' => 'Template saved.']);
     }
 
     public function users(Request $request)
@@ -625,6 +684,19 @@ class AdminDashboardController extends Controller
         $this->audit($actor, $validated['active'] ? 'admin_activated' : 'admin_deactivated', 'admin_account', $adminAccount->id);
 
         return response()->json(['message' => $validated['active'] ? 'Administrator activated.' : 'Administrator deactivated.']);
+    }
+
+    public function setAdminRole(Request $request, AdminAccount $adminAccount)
+    {
+        $actor = $request->attributes->get('adminAccount');
+        if ($actor->role !== 'OWNER') return response()->json(['message' => 'Only the owner can manage administrator roles.'], 403);
+        $validated = $request->validate(['role' => ['required', 'in:ADMIN,SUPPORT,ANALYST']]);
+        if ($adminAccount->role === 'OWNER' || $adminAccount->id === $actor->id) return response()->json(['message' => 'The owner role cannot be changed here.'], 422);
+        $oldRole = $adminAccount->role;
+        $adminAccount->update(['role' => $validated['role']]);
+        $adminAccount->user->tokens()->delete();
+        $this->audit($actor, 'admin_role_changed', 'admin_account', $adminAccount->id, ['from' => $oldRole, 'to' => $validated['role']]);
+        return response()->json(['message' => 'Administrator role updated.']);
     }
 
     public function activity()
