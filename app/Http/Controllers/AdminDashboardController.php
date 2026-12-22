@@ -122,15 +122,20 @@ class AdminDashboardController extends Controller
 
         $sent = 0;
         $failed = 0;
+        $providerHttpStatus = null;
+        $providerResponse = null;
         try {
             $result = MoolreService::sendMessages($phones->map(fn (string $phone) => [
                 'recipient' => $phone,
                 'message' => trim($validated['message']),
             ])->all());
+            $providerHttpStatus = $result->status();
+            $providerResponse = $result->json() ?? $result->body();
             $sent = $result->successful() ? $phones->count() : 0;
             $failed = $phones->count() - $sent;
         } catch (ConnectionException $exception) {
             $failed = $phones->count();
+            $providerResponse = ['error' => $exception->getMessage()];
             Log::warning('Admin SMS broadcast request failed.', ['admin_account_id' => $actor->id, 'exception' => $exception->getMessage()]);
         }
         if ($failed > 0) {
@@ -144,7 +149,14 @@ class AdminDashboardController extends Controller
             'details' => ['recipients' => $phones->count(), 'sent' => $sent, 'failed' => $failed],
         ]);
 
-        return response()->json(['message' => 'SMS broadcast completed.', 'recipient_count' => $phones->count(), 'sent_count' => $sent, 'failed_count' => $failed]);
+        return response()->json([
+            'message' => 'SMS broadcast completed.',
+            'recipient_count' => $phones->count(),
+            'sent_count' => $sent,
+            'failed_count' => $failed,
+            'provider_http_status' => $providerHttpStatus,
+            'provider_response' => $providerResponse,
+        ]);
     }
 
     public function overview(Request $request)
