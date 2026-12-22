@@ -4,6 +4,7 @@ namespace App\Services;
 
 use Illuminate\Http\Client\Response;
 use Illuminate\Support\Facades\Http;
+use Str;
 
 class MoolreService
 {
@@ -21,7 +22,8 @@ class MoolreService
                     'recipient'=>$phone,
                     'message'=>$message
                 ]
-            ]
+            ],
+            "ref"=>Str::random(16)
         ]);
 
         if(!$response->successful()){
